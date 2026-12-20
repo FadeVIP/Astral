@@ -45,3 +45,15 @@ test('Malformed server list is rejected rather than silently overwriting it',()=
  assert.throws(()=>pinServer(Buffer.from('invalid'),25564));
  assert.throws(()=>pinServer(Buffer.from([10,0,0,9,0,7,115]),25564));
 });
+
+test('server pings reuse a recent account check instead of calling Firebase each time',async t=>{
+ const {accessCache}=require('../src/server-bridge.cjs');
+ let full=0,refresh=0;const auth={session:{uid:'u1'},async requireAccess(){full++;},async refresh(){refresh++;}};
+ const verify=accessCache(auth,1000);
+ await Promise.all([verify(),verify(),verify()]);assert.equal(full,1);
+ await verify();await verify();assert.equal(full,1);assert.equal(refresh,2);
+ auth.session={uid:'u2'};await verify();assert.equal(full,2);
+ const now=Date.now();t.mock.method(Date,'now',()=>now+5000);await verify();assert.equal(full,3);
+ auth.requireAccess=async()=>{throw Error('blocked');};t.mock.method(Date,'now',()=>now+10000);
+ await assert.rejects(verify(),/blocked/);await assert.rejects(verify(),/blocked/);
+});

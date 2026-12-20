@@ -1,11 +1,11 @@
-param([string]$Exe = '', [switch]$ExportCertificate)
+﻿param([string]$Exe = '', [switch]$ExportCertificate)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Exe)) { $Exe = Join-Path $projectRoot 'dist\Astral-Launcher-0.3.1-x64.exe' }
 if (-not (Test-Path -LiteralPath $Exe)) { throw "EXE не найден: $Exe" }
-$cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq 'CN=RikiMarci Studio' -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(30) } | Sort-Object NotAfter -Descending | Select-Object -First 1
+$cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq 'CN=FadeVIP' -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(30) } | Sort-Object NotAfter -Descending | Select-Object -First 1
 if (-not $cert) {
-  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=RikiMarci Studio' -FriendlyName 'RikiMarci Studio Free Code Signing' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(3)
+  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=FadeVIP' -FriendlyName 'FadeVIP Code Signing' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(3)
 }
 $signtool = Join-Path $PSScriptRoot '..\node_modules\@electron\windows-sign\vendor\signtool.exe'
 if (-not (Test-Path -LiteralPath $signtool)) { throw 'signtool.exe не найден. Сначала выполните npm ci в папке launcher.' }
@@ -22,7 +22,7 @@ Write-Host "Проверка Windows: $($signature.Status) — $($signature.Stat
 $hash = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText(($Exe + '.sha256'), ($hash + '  ' + [IO.Path]::GetFileName($Exe) + [Environment]::NewLine))
 if ($ExportCertificate) {
-  $publicCert = Join-Path (Split-Path -Parent $Exe) 'RikiMarci-Studio-Free.cer'
+  $publicCert = Join-Path (Split-Path -Parent $Exe) 'FadeVIP-Code-Signing.cer'
   Export-Certificate -Cert $cert -FilePath $publicCert | Out-Null
   Write-Host "Публичный сертификат: $publicCert"
 }

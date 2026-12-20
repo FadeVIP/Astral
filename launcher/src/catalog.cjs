@@ -7,6 +7,20 @@ const ID = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const MC = /^1\.\d{1,2}(?:\.\d{1,2})?$/;
 const FORGE = /^\d{1,3}(?:\.\d{1,4}){2,3}$/;
 const HASH = /^[a-f0-9]{64}$/;
+const MAX_PRICE = 1000000;
+function packPrice(value) {
+  if (value === undefined) return 0;
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_PRICE) throw Error('Цена сборки — целое число Acoin от 0 до 1 000 000 (0 — бесплатно).');
+  return value;
+}
+function packTime(pack) { const time = Date.parse(pack?.updatedAt || ''); return Number.isFinite(time) ? time : 0; }
+function sortPacks(packs, favorites) {
+  const pinned = favorites instanceof Set ? favorites : new Set(Array.isArray(favorites) ? favorites : []);
+  const rank = pack => pinned.has(pack?.id) ? 0 : 1;
+  return [...(Array.isArray(packs) ? packs : [])].sort((a, b) => rank(a) - rank(b) || packTime(b) - packTime(a)
+    || String(a?.name || a?.id || '').localeCompare(String(b?.name || b?.id || ''), 'ru')
+    || String(a?.id || '').localeCompare(String(b?.id || '')));
+}
 function validCoverImage(value) { return typeof value==='string' && value.length<=180000 && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(value); }
 function appearance(input) {
   if (!input || typeof input !== 'object' || Object.keys(input).some(k=>!['name','description','cover','coverImage','showServer','updatedAt'].includes(k))) throw Error('Можно менять только оформление основной сборки.');
@@ -36,7 +50,8 @@ function draft(input) {
     minecraft: bounded(input.minecraft, 'Minecraft', 20), forge: bounded(input.forge || '', 'Forge', 30, 0),
     driveFileId: driveId(input.driveUrl), cover: input.cover || 'citadel',
     published: input.published !== false,
-    serverAddress: bounded(input.serverAddress || '', 'Адрес сервера', 253, 0)
+    serverAddress: bounded(input.serverAddress || '', 'Адрес сервера', 253, 0),
+    price: packPrice(input.price)
   };
   if (!MC.test(result.minecraft) || (result.forge && !FORGE.test(result.forge))) throw Error('Версии указываются числами, например Minecraft 1.20.1 и Forge 47.4.20.');
   if (!['citadel','forest'].includes(result.cover)) throw Error('Выберите одну из обложек.');
@@ -104,7 +119,7 @@ class CatalogService {
   }
   async restore() {
     const cached = await readJSON(path.join(this.directory, 'catalog.json'), []);
-    this.packs = (Array.isArray(cached) ? cached : []).flatMap(p => { try { return [normalize(p.id,p)]; } catch { return []; } });
+    this.packs = sortPacks((Array.isArray(cached) ? cached : []).flatMap(p => { try { return [normalize(p.id,p)]; } catch { return []; } }));
     try { this.builtinAppearance=appearance(await readJSON(path.join(this.directory,'builtin-appearance.json'))); } catch { this.builtinAppearance=null; }
   }
   async checkAdmin() {
@@ -133,7 +148,7 @@ class CatalogService {
         const [catalog,style]=await Promise.all([snapshot('packs',this.fetcher),snapshot('appearance',this.fetcher)]);
         // An offline bundled snapshot never replaces a newer local catalogue.
         if(catalog.source==='bundled-backup'&&this.packs.length){this.online=false;this.message='Сохранённый каталог';return this.packs;}
-        const packs=catalog.documents.map(doc=>normalize(doc.name.split('/').pop(),decode({mapValue:{fields:doc.fields}})));
+        const packs=sortPacks(catalog.documents.map(doc=>normalize(doc.name.split('/').pop(),decode({mapValue:{fields:doc.fields}}))));
         const doc=style.documents[0];const appearanceData=doc?appearance(decode({mapValue:{fields:doc.fields}})):null;
         await atomicJSON(path.join(this.directory,'catalog.json'),packs);
         await atomicJSON(path.join(this.directory,'builtin-appearance.json'),appearanceData);
@@ -154,8 +169,7 @@ class CatalogService {
         if (++pages > 20) throw Error('Слишком большой каталог.');
       } while (token);
       let invalid = 0;
-      this.packs = all.flatMap(doc => { try { return [normalize(doc.name.split('/').pop(), decode({ mapValue:{ fields:doc.fields } }))]; } catch { invalid++; return []; } });
-      this.packs.sort((a,b) => a.name.localeCompare(b.name, 'ru'));
+      this.packs = sortPacks(all.flatMap(doc => { try { return [normalize(doc.name.split('/').pop(), decode({ mapValue:{ fields:doc.fields } }))]; } catch { invalid++; return []; } }));
       await atomicJSON(path.join(this.directory, 'catalog.json'), this.packs);
       this.online = true; this.message = invalid ? `Пропущено повреждённых записей: ${invalid}.` : 'Каталог обновлён';
     } catch (error) { this.online = false; this.message = 'Сохранённый каталог · сервер данных временно недоступен'; }
@@ -195,4 +209,4 @@ class CatalogService {
     await this.refresh();
   }
 }
-module.exports = { CatalogService, draft, driveId, normalize, encode, decode, runtimeValid, validCoverImage, appearance };
+module.exports = { CatalogService, draft, driveId, normalize, encode, decode, runtimeValid, validCoverImage, appearance, packPrice, sortPacks, MAX_PRICE };

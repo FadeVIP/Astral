@@ -5,15 +5,27 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+// Minecraft opens a connection for every server-list ping. A full account check per connection hammers
+// Firebase and the data API into 429, so a successful check is reused for a few minutes.
+const ACCESS_TTL_MS = 5 * 60 * 1000;
+function accessCache(auth, ttl = ACCESS_TTL_MS) {
+  let until = 0, uid = null, pending = null;
+  return async function verify() {
+    if (until > Date.now() && auth.session?.uid === uid) { await auth.refresh(); return; } // refresh() is local unless the token is about to expire
+    if (!pending) pending = auth.requireAccess().then(() => { uid = auth.session?.uid; until = Date.now() + ttl; }, error => { until = 0; throw error; }).finally(() => { pending = null; });
+    return pending;
+  };
+}
 async function startBridge(config, auth, onError = () => {}) {
   const sockets = new Set();
+  const verify = accessCache(auth);
   const server = net.createServer(async local => {
     sockets.add(local); local.pause();
     let remote;
     const close = () => { local.destroy(); remote?.destroy(); sockets.delete(local); };
     local.on('error', close); local.on('close', close);
     try {
-      await auth.requireAccess();
+      await verify();
       if (local.destroyed) return;
       remote = tls.connect({ host: config.host, port: config.port, rejectUnauthorized: false, minVersion: 'TLSv1.2' });
       remote.on('error', () => { onError('Не удалось подключиться к серверу Astral.'); close(); });
@@ -116,4 +128,4 @@ async function removePinnedServer(directory,onWarning=()=>{}){
   await fs.writeFile(file+'.astral-disabled-backup',existing,{flag:'wx'}).catch(e=>{if(e.code!=='EEXIST')throw e;});
   await fs.writeFile(file+'.tmp',next);await fs.rename(file+'.tmp',file);
 }
-module.exports={startBridge,pinServer,ensurePinnedServer,unpinAstralServer,removePinnedServer};
+module.exports={startBridge,accessCache,ACCESS_TTL_MS,pinServer,ensurePinnedServer,unpinAstralServer,removePinnedServer};

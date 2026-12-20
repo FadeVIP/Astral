@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, session, safeStorage, nativeTheme, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, session, safeStorage, nativeTheme, nativeImage } = require('electron');
 const { prepareCover } = require('./cover-image.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -14,24 +14,41 @@ const { followMinePass } = require('./minepass-sync.cjs');
 let stopMinePass=()=>{};
 const { launchGame } = require('./game.cjs');
 const { repairPack } = require('./pack-update.cjs');
+const { ModOverrides } = require('./mod-overrides.cjs');
 const { isTrustedSender } = require('./ipc-source.cjs');
 const { LauncherUpdater } = require('./launcher-update.cjs');
 const { Installer, readJSON, atomicJSON } = require('./install.cjs');
 const { AuthService, secureTokenStorage } = require('./auth.cjs');
-const { CatalogService } = require('./catalog.cjs');
+const { CatalogService, sortPacks } = require('./catalog.cjs');
+const { PackStore } = require('./pack-store.cjs');
 const { PackAnalyzer } = require('./catalog-analyze.cjs');
 const { repairCatalog } = require('./catalog-repair.cjs');
 const { ContentService, applyContent, recoverContent, ROOTS } = require('./content-update.cjs');
 const builtin = { ...require('../pack.json'), id:'astral', cover:'citadel', description:'От первого костра до битвы с титанами. Открой мир Astral — и найди в нём свой путь.', published:true };
-let pack = builtin, catalog, analyzer, content, atmosphereEditor, accountExtras;
+let pack = builtin, catalog, analyzer, content, atmosphereEditor, accountExtras, packStore;
 const {isOriginal}=require('./pack-base.cjs');
 function mainPack(){return catalog?.packs.find(p=>p.id==='astral')||builtin;}
+function visiblePacks(){return sortPacks([mainPack(),...(catalog?.packs||[]).filter(p=>p.id!=='astral'&&p.published)].filter(p=>p.published), settings?.favorites);}
+function visiblePack(id){return id==='astral'?mainPack():(catalog?.packs||[]).find(p=>p.id===id&&p.published);}
+async function syncPackSelection(){
+  const current=visiblePack(pack.id), accessible=visiblePacks().filter(p=>packStore.accessible(p));
+  const known=!packStore||packStore.ownershipKnown();
+  const price=current?packStore.price(current):null;
+  // If ownership could not be refreshed, keep a visible paid pack selected instead of dropping it to a free one.
+  const keep=!!current&&(packStore.accessible(current)||(!known&&price!==null&&price>0));
+  const next=keep?current:(accessible[0]||mainPack());
+  const changed=next!==pack;
+  pack=next;
+  if(settings.selectedPack!==next.id){settings.selectedPack=next.id;await atomicJSON(settingsFile(),settings).catch(()=>{});}
+  if(changed)setupInstaller();
+  return next;
+}
 if (!app.isPackaged && process.env.ASTRAL_TEST_PROFILE && path.isAbsolute(process.env.ASTRAL_TEST_PROFILE)) {
   fs.mkdirSync(process.env.ASTRAL_TEST_PROFILE, { recursive: true });
   app.setPath('userData', process.env.ASTRAL_TEST_PROFILE);
 }
 let window, settings, installer, operation, gameProcess, auth;
-let gamePreparing = false, selectingPack = false;
+let gamePreparing = false, selectingPack = false, buyingPack = false;
 let authBusy = false;
 let authNotice = '';
 let launcherUpdater, startupScreen, updatingLauncher = false;
@@ -47,43 +64,77 @@ function sendProgress(event) {
 function setupInstaller() { installer = new Installer(settings.directory, pack, sendProgress); installer.allowLanLocalProfiles=require('./lan.cjs').enabled(settings,pack); }
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
 async function getState() {
-  const visible = [mainPack(),...(catalog?.packs || []).filter(p => p.id!=='astral'&&p.published)].filter(p=>p.published);
-  return { pack: publicPack(pack), packs:visible.map(publicPack), admin:catalog?.admin || false, catalogMessage:catalog?.message || 'Загружаем каталог…', settings, installed: await installer.installed(), busy: !!operation || gamePreparing || updatingLauncher, canCancel: !!operation, gameOpen: !!gameProcess, maxGB, totalGB, progress, appVersion: app.getVersion(), user: auth.publicUser(), authNotice, canRemember: safeStorage.isEncryptionAvailable(), launcherUpdate: launcherUpdater?.state };
+  const visible = visiblePacks();
+  return { pack: publicPack(pack), packs:visible.map(publicPack), ownedPacks:packStore ? packStore.ownedFor(auth.publicUser()) : [], admin:catalog?.admin || false, catalogMessage:catalog?.message || 'Загружаем каталог…', settings, installed: await installer.installed(), busy: !!operation || gamePreparing || updatingLauncher, canCancel: !!operation, gameOpen: !!gameProcess, maxGB, totalGB, progress, appVersion: app.getVersion(), user: auth.publicUser(), authNotice, canRemember: safeStorage.isEncryptionAvailable(), launcherUpdate: launcherUpdater?.state };
 }
 function publicPack(p) {
   const style=p.id==='astral'&&!catalog?.packs.some(p=>p.id==='astral') ? catalog?.builtinAppearance || {...builtin,coverImage:require('../assets/astral-default-cover.json').image} : p;
-  return {id:p.id,name:style.name,version:p.version,minecraft:p.minecraft,forge:p.forge,modCount:p.modCount,archiveBytes:p.archiveBytes,description:style.description,cover:style.cover,coverImage:style.coverImage || '',showServer:false,serverAddress:'',hasCommunityServer:packServer.supported(p),supportsFriends:require('./client-features.cjs').supported(p)};
+  return {id:p.id,name:style.name,version:p.version,minecraft:p.minecraft,forge:p.forge,modCount:p.modCount,archiveBytes:p.archiveBytes,description:style.description,cover:style.cover,coverImage:style.coverImage || '',showServer:false,serverAddress:'',hasCommunityServer:packServer.supported(p),supportsFriends:require('./client-features.cjs').supported(p),price:Number.isSafeInteger(p.price)&&p.price>=0?p.price:0,updatedAt:typeof p.updatedAt==='string'?p.updatedAt:''};
 }
 function builtinEditor() { const p=mainPack();return {...p,...publicPack(p),builtin:true,published:p.published,updatedAt:catalog.packs.find(p=>p.id==='astral')?.updatedAt || ''}; }
 async function repairSelected(options={}) {
-  await playerTools.backup(installer,'automatic');
+  try{await playerTools.backup(installer,'automatic');}
+  catch(error){if(error.name==='AbortError'||options.signal?.aborted)throw error;options.warn?.('Резервная копия миров не создана: '+playerTools.explain(error.message));}
   await recoverContent(installer);
   const paused=path.join(installer.instance,'.updates-paused.json');if(options.resume)await fsp.rm(paused,{force:true});else if(await readJSON(paused)){const system=await require('./atmosphere.cjs').repair(installer);return {...system,removed:0,paused:true};}
-  const manifest=await content.latest(pack);
+  let manifest;
+  try{manifest=await content.latest(pack);}
+  catch(error){if(!options.optional)throw error;return keepCurrentFiles(options,'Не удалось проверить обновления сборки — запускаем установленную версию.');}
   const installedContent=await readJSON(path.join(installer.instance,'.content-installed.json'),{});
-  if(manifest&&manifest.revision!==installedContent.revision&&await installer.installed()){const answer=await dialog.showMessageBox(window,{type:'info',title:'Обновление сборки',message:'Доступно обновление '+manifest.version,detail:'Будут проверены и при необходимости заменены '+manifest.files.length+' файлов; удалены '+manifest.remove.length+'.\n'+manifest.files.slice(0,12).map(f=>'+ '+f.path).concat(manifest.remove.slice(0,12).map(f=>'− '+f)).join('\n')+'\nПеред установкой сохранена копия миров.',buttons:['Установить обновление','Отмена'],cancelId:1,defaultId:0});if(answer.response!==0)throw Error('Обновление отложено.');}
+  if(manifest&&manifest.revision!==installedContent.revision&&await installer.installed()){const answer=await dialog.showMessageBox(window,{type:'info',title:'Обновление сборки',message:'Доступно обновление '+manifest.version,detail:'Будут проверены и при необходимости заменены '+manifest.files.length+' файлов; удалены '+manifest.remove.length+'.\n'+manifest.files.slice(0,12).map(f=>'+ '+f.path).concat(manifest.remove.slice(0,12).map(f=>'− '+f)).join('\n')+'\nПеред установкой сохранена копия миров.',buttons:['Установить обновление','Отмена'],cancelId:1,defaultId:0});if(answer.response!==0){if(!options.optional)throw Error('Обновление отложено.');return keepCurrentFiles(options,'Обновление отложено — запускаем установленную версию. Его предложат при следующем запуске.');}}
   const exclude=new Set([...(manifest?.files||[]).map(f=>f.path),...(manifest?.remove||[])].map(p=>p.toLowerCase()));
   const atmosphere=require('./atmosphere.cjs'),manageTheme=atmosphere.supported(pack);
   const minepass=require('./minepass-mods.cjs'),manageMinepass=minepass.supported(pack);
   if(manageTheme)exclude.add(atmosphere.FILE);
   const managed=p=>(manageTheme&&(p.toLowerCase()===atmosphere.FILE||p.toLowerCase().startsWith('config/astral-atmosphere/')))||(manageMinepass&&minepass.owns(p));
-  const exclusions={has:p=>exclude.has(p)||managed(p)};
+  // Official mods replaced by the player's own version (same modId) or disabled as *.jar.disabled are not restored.
+  let overrides={exclude:new Set(),notes:[]};
+  try{overrides=await new ModOverrides(installer).prepare((await officialMods(manifest)).official);}
+  catch(error){console.warn('Mod override check skipped:',error.message);}
+  for(const note of overrides.notes)options.warn?.(note);
+  const overridden=p=>overrides.exclude.has(p.toLowerCase());
+  const exclusions={has:p=>exclude.has(p)||managed(p)||overridden(p)};
   const base=await (isOriginal(pack)?repairPack(installer,{...options,exclude:exclusions}):repairCatalog(installer,{...options,exclude:exclusions}));
-  const effective=manifest?{...manifest,files:manifest.files.filter(f=>!managed(f.path)),remove:manifest.remove.filter(p=>!managed(p))}:manifest;
+  const effective=manifest?{...manifest,files:manifest.files.filter(f=>!managed(f.path)&&!overridden(f.path)),remove:manifest.remove.filter(p=>!managed(p))}:manifest;
   const applied=await applyContent(installer,effective,options);
   const theme=await atmosphere.repair(installer);
   const pass=await minepass.repair(installer);
   const design=await atmosphereEditor.apply(installer);
   return {...base,checked:base.checked+applied.checked+theme.checked+pass.checked+design.checked,repaired:base.repaired+applied.repaired+theme.repaired+pass.repaired+design.repaired,removed:(base.removed||0)+applied.removed+pass.removed};
 }
+// Mods the launcher restores: base pack list plus the published content update. Launcher-managed mods are protected.
+async function officialMods(contentManifest){
+  const official=new Set(),protectedPaths=new Set();
+  const add=p=>{if(typeof p==='string'&&/^mods\/[^/\\]+\.jar$/i.test(p))official.add(p.toLowerCase());};
+  if(isOriginal(pack)){
+    const envelope=await readJSON(path.join(installer.instance,'.astral-update-manifest.json'))||require('../assets/pack-manifest.json');
+    try{for(const f of JSON.parse(Buffer.from(envelope.payload,'base64')).files)add(f.path);}catch{}
+  }else for(const f of await readJSON(path.join(installer.instance,'.catalog-files.json'),[])||[])add(f?.path);
+  let update=contentManifest;
+  if(update===undefined){try{update=(await readJSON(content.file(pack,'-cache')))?.manifest;}catch{update=null;}}
+  for(const f of update?.files||[])add(f?.path);
+  for(const p of update?.remove||[])if(typeof p==='string')official.delete(p.toLowerCase());
+  const atmosphere=require('./atmosphere.cjs'),minepass=require('./minepass-mods.cjs');
+  if(atmosphere.supported(pack))protectedPaths.add(atmosphere.FILE);
+  if(minepass.supported(pack))for(const name of minepass.FILES)protectedPaths.add(('mods/'+name).toLowerCase());
+  for(const p of protectedPaths)official.add(p);
+  return {official,protectedPaths};
+}
+// A full base repair would revert files of an unapplied content update, so a skipped update leaves mods as installed.
+async function keepCurrentFiles(options,message){
+  options.warn?.(message);
+  const theme=await require('./atmosphere.cjs').repair(installer);
+  return {...theme,checked:theme.checked||0,repaired:theme.repaired||0,removed:0,skipped:true};
+}
 function contentPack(id){const p=id==='astral'?mainPack():catalog.packs.find(p=>p.id===id);if(!p)throw Error('Сначала сохраните сборку в каталоге.');return p;}
-async function selectPack(id) {
+async function selectPack(id, { verify = true } = {}) {
   requireIdle();
   if (gameProcess || authBusy) throw Error('Закройте Minecraft и дождитесь завершения входа перед сменой сборки.');
-  const selected = id === 'astral' ? mainPack() : catalog.packs.find(p => p.id === id && p.published);
+  const selected = visiblePack(id);
   if (!selected) throw Error('Сборка больше не опубликована. Обновите каталог.');
   selectingPack = true;
   try {
+    if (verify && packStore) await packStore.requireOwned(selected);
     await atomicJSON(settingsFile(),{...settings,selectedPack:id});
     pack = selected; settings.selectedPack = id; setupInstaller();
     progress = {phase:'idle',message:'Выбрана сборка '+pack.name};
@@ -105,7 +156,7 @@ function handle(name, fn) {
   });
 }
 function requireIdle() {
-  if (operation || gamePreparing || updatingLauncher || selectingPack) throw new Error('Дождитесь завершения текущей операции.');
+  if (operation || gamePreparing || updatingLauncher || selectingPack || buyingPack) throw new Error('Дождитесь завершения текущей операции.');
 }
 async function startGame() {
   requireIdle();
@@ -115,25 +166,43 @@ async function startGame() {
   gamePreparing = true;
   try {
     if (!await installer.installed()) throw new Error('Сначала установите сборку.');
+    sendProgress({ phase: 'prepare', message: 'Проверяем аккаунт…' });
     const user = await auth.gameUser();
+    if (packStore) await packStore.requireOwned(pack);
+    // Optional services must never block single-player: their failures are collected and shown once the game starts.
+    const warnings=[];const warn=message=>{warnings.push(message);sendProgress({phase:'prepare',message});};
+    if(user.offline)warn('Нет связи с сервисом входа — запуск по сохранённому профилю.');
     const checks=await playerTools.readiness(installer,settings.ramMB);if(checks.some(c=>!c.ok&&['Память','Свободное место'].includes(c.name)))throw Error(checks.filter(c=>!c.ok).map(c=>c.name+': '+c.detail).join(' '));
-    if(!user.guest)await repairSelected();
+    if(!user.guest)await repairSelected({optional:true,warn});
     else await require('./atmosphere.cjs').repair(installer);
+    // Two jars with one modId make Forge exit before the window opens; resolve or explain it here instead.
+    // This check only helps; any failure of its own must never keep the player out of the game.
+    try{const mods=await officialMods();for(const note of await new ModOverrides(installer).resolve(mods.official,mods.protectedPaths))warn(note);}
+    catch(error){console.warn('Mod duplicate check skipped:',error.message);}
     if(pack.id==='astral')await removePinnedServer(installer.gameDirectory,message=>console.warn(message));
     closeServerBridge();
-    activeServerBridge=user.guest?null:await packServer.prepare(installer,auth,undefined,message=>sendProgress({phase:'error',message}));
+    if(!user.guest&&packServer.supported(pack)){
+      try{activeServerBridge=await packServer.prepare(installer,auth,undefined,message=>sendProgress({phase:'error',message}));}
+      catch(error){activeServerBridge=null;warn('Подключение к серверу «Наследие земли» не подготовлено ('+(error.code==='EADDRINUSE'?'порт занят другой программой':playerTools.explain(error.message))+'). Одиночная игра доступна.');}
+    }
     sendProgress({ phase: 'prepare', message: user.guest?'Запускаем с локальным ником без аккаунта…':'Доступ подтверждён. Подготавливаем запуск…' });
     stopMinePass();
     // MinePass polls its public mirror in-game; no duplicate launcher polling.
     settings.lastPlayed={id:pack.id,at:new Date().toISOString()};await atomicJSON(settingsFile(),settings);
     await closeDirectPlay();
-    if(!user.guest&&require('./atmosphere.cjs').supported(pack)){
-      directPlay=new (require('./direct-play.cjs').DirectPlay)(new (require('./social.cjs').Social)(catalog),path.join(app.getPath('userData'),'direct-play'));
-      const bridge=await directPlay.start();
-      await atomicJSON(path.join(installer.gameDirectory,'config','astral-atmosphere','friends-bridge.json'),bridge);
+    const friendsBridge=path.join(installer.gameDirectory,'config','astral-atmosphere','friends-bridge.json');
+    let friendsReady=false;
+    if(!user.guest&&!user.offline&&require('./atmosphere.cjs').supported(pack)){
+      try{
+        directPlay=new (require('./direct-play.cjs').DirectPlay)(new (require('./social.cjs').Social)(catalog),path.join(app.getPath('userData'),'direct-play'));
+        const bridge=await directPlay.start();
+        await atomicJSON(friendsBridge,bridge);friendsReady=true;
+      }catch(error){await closeDirectPlay().catch(()=>{});warn('Игра с друзьями сейчас недоступна: '+playerTools.explain(error.message));}
     }
-    if(user.guest)await fsp.rm(path.join(installer.gameDirectory,'config','astral-atmosphere','friends-bridge.json'),{force:true});
-    gameProcess = await launchGame(installer, user.nickname, settings.ramMB, sendProgress, code => {
+    // A stale bridge file would point the mod at a closed port.
+    if(!friendsReady)await fsp.rm(friendsBridge,{force:true});
+    const report=event=>sendProgress(event.phase==='running'&&warnings.length?{...event,message:event.message+' Внимание: '+warnings.join(' ')}:event);
+    gameProcess = await launchGame(installer, user.nickname, settings.ramMB, report, code => {
       gameProcess = null;stopMinePass();closeServerBridge();closeDirectPlay().catch(()=>{});
       sendProgress({ phase: code ? 'error' : 'ready', message: code ? 'Minecraft завершился с ошибкой. Откройте logs/latest-launch.log в папке Astral.' : 'Игра закрыта. До следующего приключения!' });
     });
@@ -178,6 +247,7 @@ else {
     if(settings.guestMode){try{auth.setGuest(settings.guestNickname);}catch{settings.guestMode=false;}}
     if(!settings.guestMode)await auth.restore().catch(error => { authNotice = error.message; });
     catalog = new CatalogService(builtin.firebase,auth,app.getPath('userData'),auth.fetcher);
+    packStore = new PackStore(catalog);
     accountExtras=new (require('./account-extras.cjs').AccountExtras)(catalog);
     analyzer = new PackAnalyzer(path.join(app.getPath('userData'),'catalog-analysis'),sendProgress,builtin);
     content = new ContentService(catalog,path.join(app.getPath('userData'),'content-editor'),sendProgress);
@@ -186,7 +256,9 @@ else {
       if(image.isEmpty()||size.width>1280||size.height>720)throw Error('Повреждён фон оформления.');return image.toPNG();
     });
     await catalog.restore();
-    pack = catalog.packs.find(p => p.id === settings.selectedPack && p.published) || mainPack();
+    await packStore.refresh().catch(()=>{});
+    pack = visiblePack(settings.selectedPack) || mainPack();
+    await syncPackSelection();
     setupInstaller();
     session.defaultSession.setPermissionRequestHandler((_, __, done) => done(false));
     handle('state', getState);
@@ -204,7 +276,10 @@ else {
     handle('favorite',async id=>{if(![mainPack(),...catalog.packs].some(p=>p.id===id))throw Error('Сборка не найдена.');settings.favorites=settings.favorites.includes(id)?settings.favorites.filter(x=>x!==id):[...settings.favorites,id];await atomicJSON(settingsFile(),settings);return getState();});
     handle('lanExport',localAction(async()=>{const report=await playerTools.lanReport(installer),r=await dialog.showSaveDialog(window,{defaultPath:'Astral-LAN.json',filters:[{name:'LAN report',extensions:['json']}]});if(!r.canceled)await atomicJSON(r.filePath,report);return !r.canceled;}));
     handle('lanCompare',localAction(async()=>{const r=await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'LAN report',extensions:['json']}]});if(r.canceled)return null;const file=r.filePaths[0];if((await fsp.stat(file)).size>1000000)throw Error('Слишком большой отчёт.');return playerTools.compareLan(await playerTools.lanReport(installer),JSON.parse(await fsp.readFile(file,'utf8')));}));
-    handle('accountSite',()=>shell.openExternal('https://astral-mine-mirror.onrender.com/account'));
+    handle('accountSite',()=>shell.openExternal('https://astral-mine-web.vercel.app/account'));
+    const shopLinks={donate:'https://pay.cloudtips.ru/p/e6302623',telegram:'https://t.me/FadeVIPcommunity',discord:'https://discord.com/invite/Daa93fUsh3'};
+    handle('openShopLink',async target=>{const url=shopLinks[target];if(!url)throw Error('Ссылка магазина недоступна.');await shell.openExternal(url);return true;});
+    handle('copyText',async text=>{if(typeof text!=='string'||!text.length||text.length>2000)throw Error('Некорректный текст для копирования.');await clipboard.writeText(text);return true;});
     handle('playerEvents',async()=>{const response=await auth.fetcher('https://829504-vds-korolevikh2001vlad.gmhost.pp.ua/api/v1/realtime/publicGameData/minepass/astral-local.json',{signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('События временно недоступны.');const d=await response.json();const raw=d?.fields?.config?.stringValue;return raw?(JSON.parse(raw).events||[]).filter(e=>e.runId&&e.endsAt>Date.now()):[];});
     handle('rollbackUpdate',localAction(async()=>{await playerTools.backup(installer);return require('./content-update.cjs').rollbackContent(installer);}));
     handle('resumeUpdates',localAction(async()=>{await repairSelected({resume:true});return true;}));
@@ -241,13 +316,21 @@ else {
       if(image.isEmpty()||size.width!==64||size.height!==64)throw Error('Неверный размер скина.');
       return accountExtras.saveSkin(image.toDataURL(),input.model);
     });
-    handle('selectPack', selectPack);
+    handle('selectPack', id => selectPack(id, { verify: true }));
     handle('refreshCatalog', async () => {
       await catalog.refresh(); await catalog.checkAdmin();
-      if (!operation && !gameProcess && !gamePreparing && !updatingLauncher && !authBusy && !selectingPack) await selectPack(catalog.packs.some(p=>p.id===pack.id && p.published) ? pack.id : 'astral');
+      await packStore.refresh().catch(()=>{});
+      if (!operation && !gameProcess && !gamePreparing && !updatingLauncher && !authBusy && !selectingPack && !buyingPack) await syncPackSelection();
       return getState();
     });
-    handle('adminPacks', async () => { await catalog.requireAdmin(); await catalog.refresh(); return [builtinEditor(),...catalog.packs.filter(p=>p.id!=='astral')]; });
+    handle('adminPacks', async () => { await catalog.requireAdmin(); await catalog.refresh(); return [builtinEditor(),...sortPacks(catalog.packs.filter(p=>p.id!=='astral'))]; });
+    handle('packBuy', async id => {
+      requireIdle();
+      if (gameProcess || authBusy) throw Error('Закройте Minecraft и дождитесь завершения входа.');
+      buyingPack = true;
+      try { await packStore.buy(id); return await getState(); }
+      finally { buyingPack = false; }
+    });
     handle('deletePack',async input=>{
       requireIdle();if(gameProcess||authBusy)throw Error('Закройте Minecraft и дождитесь завершения входа.');
       operation=new AbortController();
@@ -255,7 +338,7 @@ else {
         const answer=await dialog.showMessageBox(window,{type:'warning',title:'Удалить из каталога',message:'Удалить «'+target.name+'» из общего каталога?',detail:'Игроки больше не смогут выбрать эту сборку. Установленные файлы и миры на компьютерах сохранятся.',buttons:['Отмена','Удалить из каталога'],defaultId:0,cancelId:0,noLink:true});
         if(answer.response!==1)return false;
         await catalog.remove(target.id,input.updatedAt);
-        if(pack.id===target.id){pack=mainPack();settings.selectedPack='astral';setupInstaller();await atomicJSON(settingsFile(),settings);}
+        if(pack.id===target.id)await syncPackSelection();
         return true;
       }finally{operation=null;}
     });
@@ -350,7 +433,7 @@ else {
         if (input.id && !old) throw Error('Обновите список сборок перед редактированием.');
         const verified = analyzer.resolve(input.analysisId,input,old);
         const published = await catalog.publish(input.id,verified,input.updatedAt);
-        if(pack.id===published.id){pack=published;setupInstaller();}
+        await syncPackSelection();
         sendProgress({phase:'idle',message:published.published ? 'Сборка опубликована. Игроки увидят её после обновления каталога.' : 'Сборка скрыта из каталога.'});
         return published;
       } finally { operation = null; }
@@ -371,14 +454,16 @@ else {
       requireIdle();
       if (authBusy) throw new Error('Дождитесь завершения входа.');
       if (gameProcess) throw new Error('Закройте Minecraft перед установкой.');
+      if (packStore) await packStore.requireOwned(pack);
       operation = new AbortController();
-      try { await auth.gameUser(); operation.signal.throwIfAborted(); await installer.install(settings.ramMB, operation.signal); await repairSelected({ signal: operation.signal }); sendProgress({ phase: 'ready', message: 'Сборка установлена и проверена. Можно играть.' }); return await getState(); }
+      try { await auth.gameUser(); operation.signal.throwIfAborted(); await installer.install(settings.ramMB, operation.signal); const warnings=[]; await repairSelected({ signal: operation.signal, optional: true, warn: message => warnings.push(message) }); sendProgress({ phase: 'ready', message: 'Сборка установлена. Можно играть.' + (warnings.length ? ' ' + warnings.join(' ') : '') }); return await getState(); }
       finally { operation = null; }
     });
     handle('repair', async () => {
       requireIdle();
       if (gameProcess) throw new Error('Закройте Minecraft перед проверкой файлов.');
       if (!await installer.installed()) throw new Error('Сначала установите сборку.');
+      if (packStore) await packStore.requireOwned(pack);
       operation = new AbortController();
       try {
         const result = await repairSelected({ signal: operation.signal,resume:true });
@@ -390,9 +475,9 @@ else {
     // Retry only a transient startup failure. A deliberate logout never schedules login.
     let restoreBusy=false;
     setInterval(async()=>{
-      if(!auth.restorePending||Date.now()<auth.restoreAt||authBusy||restoreBusy||gameProcess)return;
+      if (!auth.restorePending||Date.now()<auth.restoreAt||authBusy||restoreBusy||gameProcess||buyingPack)return;
       restoreBusy=true;authBusy=true;
-      try{await auth.restore();authNotice='';await catalog.checkAdmin();}
+      try{await auth.restore();authNotice='';await catalog.checkAdmin();await packStore.refresh().catch(()=>{});if(!operation&&!gameProcess&&!gamePreparing&&!updatingLauncher&&!selectingPack&&!buyingPack)await syncPackSelection();}
       catch(error){authNotice=error.message;}
       finally{authBusy=false;restoreBusy=false;if(window&&!window.isDestroyed())window.webContents.send('astral:catalogChanged');}
     },60000).unref();
@@ -401,7 +486,12 @@ else {
       if (authBusy) throw new Error('Дождитесь завершения предыдущего запроса.');
       if (gameProcess) throw new Error('Сначала закройте Minecraft.');
       authBusy = true;
-      try { await fn(...args); settings.guestMode=!!auth.guest;if(auth.guest)settings.guestNickname=auth.guest.nickname;await atomicJSON(settingsFile(),settings); authNotice = ''; await catalog.checkAdmin(); return await getState(); }
+      try {
+        await fn(...args); settings.guestMode=!!auth.guest;if(auth.guest)settings.guestNickname=auth.guest.nickname; authNotice = ''; await catalog.checkAdmin();
+        await packStore.refresh().catch(()=>{});
+        await syncPackSelection();
+        await atomicJSON(settingsFile(),settings); return await getState();
+      }
       finally { authBusy = false; }
     };
     handle('register', authAction(credentials => auth.register(credentials)));
@@ -444,13 +534,13 @@ else {
     window.webContents.on('will-navigate', event => event.preventDefault());
     window.once('ready-to-show', () => {window.show();startupScreen?.close();startupScreen=null;});
     window.on('close', event => {
-      if (operation || gamePreparing || gameProcess || authBusy) {
+      if (operation || gamePreparing || gameProcess || authBusy || buyingPack) {
         event.preventDefault();
-        sendProgress({ ...progress, message: gameProcess ? 'Сначала выйдите из Minecraft, чтобы сохранить мир.' : 'Дождитесь завершения операции. Загрузку сборки можно отменить кнопкой «Отмена».' });
+        sendProgress({ ...progress, message: gameProcess ? 'Сначала выйдите из Minecraft, чтобы сохранить мир.' : buyingPack ? 'Завершается покупка сборки. Дождитесь подтверждения оплаты.' : 'Дождитесь завершения операции. Загрузку сборки можно отменить кнопкой «Отмена».' });
       }
     });
     await window.loadFile(uiPath);
-    catalog.refresh().then(()=>catalog.checkAdmin()).then(()=> { if (!window.isDestroyed()) window.webContents.send('astral:catalogChanged'); }).catch(()=>{});
+    catalog.refresh().then(async()=>{await catalog.checkAdmin();await packStore.refresh().catch(()=>{});if(!operation&&!gameProcess&&!gamePreparing&&!updatingLauncher&&!authBusy&&!selectingPack&&!buyingPack)await syncPackSelection();if(!window.isDestroyed())window.webContents.send('astral:catalogChanged');}).catch(()=>{});
 
   }).catch(error => { dialog.showErrorBox('Astral Launcher', error.message); app.quit(); });
   app.on('window-all-closed', () => app.quit());

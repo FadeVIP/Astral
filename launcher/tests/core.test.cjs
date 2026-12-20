@@ -104,3 +104,43 @@ test('Offline identity is deterministic and contains no Firebase credentials', (
   assert.throws(() => offlineProfile('bad name'));
   assert.throws(() => offlineProfile('--server=host'));
 });
+test('Clearing downloads keeps the pack installed; a damaged install is repaired in place without losing worlds', async t => {
+  const root = await temp(t);
+  const pack = { ...require('../pack.json'), archiveBytes: 200, sha256: '', driveFileId: fileId };
+  let archiveDownloads = 0;
+  const downloads = async ({ destination, driveFileId }) => {
+    if (driveFileId) archiveDownloads++;
+    const zip = driveFileId ? zipFixture([['mods/example.jar', 'mod'], ['config/pack.toml', 'pack-default']]) : destination.endsWith('.jar') ? zipFixture([['install_profile.json', '{}']]) : zipFixture([[pack.java.folder + '/bin/java.exe', 'test-only']]);
+    await fs.mkdir(path.dirname(destination), { recursive: true }); await fs.writeFile(destination, zip);
+    return { bytes: zip.length, sha256: crypto.createHash('sha256').update(zip).digest('hex') };
+  };
+  const installer = new Installer(root, pack, () => {}, { download: downloads });
+  await installer.install(6144, new AbortController().signal);
+  assert.ok(!installer.forgePath.includes(path.sep + 'downloads' + path.sep));
+  await fs.rm(path.join(root, 'downloads'), { recursive: true, force: true });
+  assert.equal(await installer.installed(), true);
+  const game = installer.gameDirectory;
+  await fs.mkdir(path.join(game, 'saves', 'World'), { recursive: true });
+  await fs.writeFile(path.join(game, 'saves', 'World', 'level.dat'), 'keep-my-world');
+  await fs.writeFile(path.join(game, 'config', 'pack.toml'), 'player-tuned');
+  await fs.writeFile(path.join(game, 'mods', 'player-extra.jar'), 'custom');
+  // Damage: Java folder without java.exe, Forge gone, install record lost, pack mod deleted.
+  await fs.rm(installer.javaPath); await fs.rm(installer.forgePath);
+  await fs.rm(path.join(installer.instance, '.astral-install.json')); await fs.rm(path.join(game, 'mods', 'example.jar'));
+  assert.equal(await installer.installed(), false);
+  await installer.install(6144, new AbortController().signal);
+  assert.equal(await installer.installed(), true);
+  assert.equal(archiveDownloads, 2);
+  assert.equal(await fs.readFile(path.join(game, 'saves', 'World', 'level.dat'), 'utf8'), 'keep-my-world');
+  assert.equal(await fs.readFile(path.join(game, 'config', 'pack.toml'), 'utf8'), 'player-tuned');
+  assert.equal(await fs.readFile(path.join(game, 'mods', 'example.jar'), 'utf8'), 'mod');
+  assert.equal(await fs.readFile(path.join(game, 'mods', 'player-extra.jar'), 'utf8'), 'custom');
+});
+test('Forge installer left by an older launcher in downloads is migrated', async t => {
+  const root = await temp(t);
+  const pack = { ...require('../pack.json'), driveFileId: fileId };
+  const installer = new Installer(root, pack);
+  await fs.mkdir(path.dirname(installer.forgeCache), { recursive: true }); await fs.writeFile(installer.forgeCache, 'forge');
+  installer.migrateForge();
+  assert.equal(await fs.readFile(installer.forgePath, 'utf8'), 'forge');
+});

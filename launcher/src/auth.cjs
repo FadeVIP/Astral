@@ -1,6 +1,8 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
+// A verified active profile may be used to start the game while Firebase or the data API is unreachable.
+const OFFLINE_GRACE_MS = 14 * 24 * 3600 * 1000;
 function incompleteResponse(isAuth=true){return Object.assign(new Error(isAuth?'Сервис входа Google вернул неполный ответ. Повторите попытку; сохранённый вход не удалён.':'Сервер Astral вернул неполный ответ. Повторите попытку; сохранённый вход не удалён.'),{code:'NETWORK',service:isAuth?'firebase-auth':'astral-data'});}
 
 function authError(code) {
@@ -23,6 +25,8 @@ function authError(code) {
   };
   return errors[code.split(' : ')[0]] || 'Не удалось выполнить запрос к Firebase. Попробуйте ещё раз.';
 }
+const GOOGLE_AUTH_HOSTS=['identitytoolkit.googleapis.com','securetoken.googleapis.com'];
+function quotaPause(hostOrService){return GOOGLE_AUTH_HOSTS.includes(hostOrService)||hostOrService==='firebase-auth'?300000:60000;}
 class AuthService {
   constructor(config, storage, fetcher = fetch) {
     this.config = config;
@@ -30,9 +34,10 @@ class AuthService {
     const cooldown=new Map();
     this.fetcher=async(url,options)=>{
       const host=new URL(url).hostname;
-      if((cooldown.get(host)||0)>Date.now()){const error=new Error(['identitytoolkit.googleapis.com','securetoken.googleapis.com'].includes(host)?authError('RESOURCE_EXHAUSTED'):'Сервер Astral временно ограничил запросы (429). Повторите через несколько минут.');error.code='RESOURCE_EXHAUSTED';error.httpStatus=429;throw error;}
+      if((cooldown.get(host)||0)>Date.now()){const error=new Error(['identitytoolkit.googleapis.com','securetoken.googleapis.com'].includes(host)?authError('RESOURCE_EXHAUSTED'):'Сервер Astral временно ограничил запросы (429). Повторите через минуту.');error.code='RESOURCE_EXHAUSTED';error.httpStatus=429;error.service=GOOGLE_AUTH_HOSTS.includes(host)?'firebase-auth':'astral-data';throw error;}
       const response=await fetcher(url,options);
-      if(response.status===429)cooldown.set(host,Date.now()+300000);
+      // Google asks clients to back off for minutes; the Astral data API recovers faster. Retry-After wins when present.
+      if(response.status===429){const retry=Number(response.headers?.get?.('retry-after'));cooldown.set(host,Date.now()+(Number.isFinite(retry)&&retry>0?Math.min(900,Math.max(10,retry))*1000:quotaPause(host)));}
       return response;
     };
     this.session = null;
@@ -60,7 +65,7 @@ class AuthService {
     if(response.ok&&(!data||typeof data!=='object'||Array.isArray(data)))throw incompleteResponse(isAuth);
     if (!response.ok) {
       const code = data.error?.status || data.error?.message || 'UNKNOWN';
-      const message=isAuth?authError(response.status===429?'RESOURCE_EXHAUSTED':data.error?.message || code):response.status===429?'Сервер Astral временно ограничил запросы (429). Повторите через несколько минут.':response.status===401?'Сессия входа истекла. Войдите снова.':response.status===403?'Нет доступа к профилю Astral. Обратитесь к администратору.':'Не удалось загрузить данные Astral ('+response.status+'). Повторите позже.';
+      const message=isAuth?authError(response.status===429?'RESOURCE_EXHAUSTED':data.error?.message || code):response.status===429?'Сервер Astral временно ограничил запросы (429). Повторите через минуту.':response.status===401?'Сессия входа истекла. Войдите снова.':response.status===403?'Нет доступа к профилю Astral. Обратитесь к администратору.':'Не удалось загрузить данные Astral ('+response.status+'). Повторите позже.';
       const error = new Error(message);
       error.service=isAuth?'firebase-auth':'astral-data';
       error.code = code; error.httpStatus = response.status;
@@ -76,15 +81,41 @@ class AuthService {
     this.guest={nickname,status:'guest',guest:true};this.session=null;this.member=null;this.restorePending=false;
     return this.publicUser();
   }
-  async gameUser() { return this.guest ? {...this.guest} : this.requireAccess({forceRefresh:true}); }
+  async gameUser() {
+    if (this.guest) return {...this.guest};
+    try { return await this.requireAccess({forceRefresh:true}); }
+    catch (error) {
+      // Only a connectivity/quota failure may fall back. A blocked, expired or deleted account never does.
+      const offline = this.offlineUser(error);
+      if (!offline) throw error;
+      return offline;
+    }
+  }
+  offlineUser(error) {
+    const transient = error?.code === 'NETWORK' || error?.code === 'RESOURCE_EXHAUSTED' || error?.httpStatus === 429 || error?.httpStatus >= 500;
+    const p = this.profile;
+    if (!transient || !this.session?.refreshToken || !p || p.status !== 'active') return null;
+    if (this.session.uid && this.session.uid !== p.uid) return null;
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(p.nickname || '') || !(Date.now() - p.verifiedAt <= OFFLINE_GRACE_MS) || p.verifiedAt > Date.now() + 60000) return null;
+    return { uid: p.uid, email: p.email, nickname: p.nickname, status: 'active', offline: true };
+  }
   publicUser() {
     if(this.guest)return {...this.guest};
     if (!this.session?.uid || !this.session?.email) return null;
-    return { uid: this.session.uid, email: this.session.email, nickname: this.member?.nickname || this.session.nickname || 'Игрок', status: this.member?.status || (this.restorePending?'unavailable':'pending') };
+    return { uid: this.session.uid, email: this.session.email, nickname: this.member?.nickname || this.session.nickname || 'Игрок', status: this.member?.status || (this.restorePending?(this.offlineUser({code:'NETWORK'})?'offline':'unavailable'):'pending') };
   }
   async persist() {
-    if (this.remember && this.session) await this.storage.save({ refreshToken: this.session.refreshToken });
+    if (this.remember && this.session) await this.storage.save({ refreshToken: this.session.refreshToken, ...(this.profile && this.profile.uid === this.session.uid ? { profile: this.profile } : {}) });
     else await this.storage.clear();
+  }
+  async rememberProfile() {
+    const s = this.session, m = this.member;
+    if (!s?.uid || !s.email || !m) return;
+    const previous = this.profile;
+    this.profile = { uid: s.uid, email: s.email, nickname: m.nickname || s.nickname, status: m.status, verifiedAt: Date.now() };
+    const changed = !previous || ['uid','email','nickname','status'].some(k => previous[k] !== this.profile[k]);
+    // Bridge and social calls read the profile often; refresh the stored timestamp at most hourly.
+    if (this.remember && (changed || Date.now() - (this.storedAt || 0) > 3600000)) { this.storedAt = Date.now(); await this.persist().catch(() => {}); }
   }
   async register({ email, password, nickname, remember = true }) {
     email = String(email || '').trim(); nickname = String(nickname || '').trim();
@@ -103,6 +134,7 @@ class AuthService {
     if(!data||!['localId','email','idToken','refreshToken'].every(key=>typeof data[key]==='string'&&data[key].length))throw incompleteResponse();
     this.guest=null;
     this.member = null;
+    if (this.profile?.uid !== data.localId) { this.profile = null; this.storedAt = 0; }
     this.session = { uid: data.localId, email: data.email, nickname: nickname || data.displayName || 'Игрок', idToken: data.idToken, refreshToken: data.refreshToken, expiresAt: Date.now() + Number(data.expiresIn || 3600) * 1000 };
   }
   async login({ email, password, nickname, remember = true }) {
@@ -115,14 +147,17 @@ class AuthService {
   }
   deferProfile(error) {
     this.restorePending=error.httpStatus===429||error.httpStatus>=500||error.code==='NETWORK';
-    this.restoreAt=Date.now()+(error.httpStatus===429?300000:60000);
+    this.restoreAt=Date.now()+(error.httpStatus===429?quotaPause(error.service):60000);
   }
   async restore() {
     this.restorePending=false;
     if (!this.session?.uid) {
       const saved = await this.storage.load();
       if (!saved?.refreshToken) return;
-      this.session = { refreshToken: saved.refreshToken, expiresAt: 0 };
+      const p = saved.profile;
+      this.profile = p && typeof p.uid === 'string' && typeof p.email === 'string' && Number.isFinite(p.verifiedAt) ? { uid: p.uid, email: p.email, nickname: p.nickname, status: p.status, verifiedAt: p.verifiedAt } : null;
+      // Restoring identity fields lets the UI offer offline play; every API call still refreshes the token first.
+      this.session = { refreshToken: saved.refreshToken, expiresAt: 0, ...(this.profile ? { uid: this.profile.uid, email: this.profile.email, nickname: this.profile.nickname } : {}) };
       this.remember = true;
     }
     try { await this.refresh(); await this.ensureMember(); }
@@ -130,7 +165,7 @@ class AuthService {
       const invalid=['INVALID_REFRESH_TOKEN','TOKEN_EXPIRED','USER_NOT_FOUND','USER_DISABLED'].includes(error.code);
       if(invalid){this.session=null;this.member=null;await this.storage.clear();}
       this.restorePending=!invalid&&(error.httpStatus===429||error.httpStatus>=500||error.code==='NETWORK');
-      this.restoreAt=Date.now()+(error.httpStatus===429?300000:60000);
+      this.restoreAt=Date.now()+(error.httpStatus===429?quotaPause(error.service):60000);
       throw error;
     }
   }
@@ -162,6 +197,7 @@ class AuthService {
     const doc = await this.request('https://firestore.googleapis.com/v1/' + this.documentName(session.uid), { method: 'GET', token: session.idToken });
     if(this.session!==session)throw Error('Аккаунт изменён. Повторите действие.');
     this.member = { nickname: doc.fields?.nickname?.stringValue, status: doc.fields?.status?.stringValue };
+    await this.rememberProfile();
     return this.member;
   }
   async ensureMember(nickname = this.session?.nickname) {
@@ -195,7 +231,7 @@ class AuthService {
     if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new Error('Сначала введите корректный email.');
     await this.request(this.authURL('sendOobCode'), { body: { requestType: 'PASSWORD_RESET', email: email.trim() } });
   }
-  async logout() { this.guest=null;this.restorePending=false;this.session = null; this.member = null; this.remember = false; await this.storage.clear(); }
+  async logout() { this.profile=null;this.storedAt=0;this.guest=null;this.restorePending=false;this.session = null; this.member = null; this.remember = false; await this.storage.clear(); }
 }
 function secureTokenStorage(file, safeStorage) {
   return {

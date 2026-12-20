@@ -26,7 +26,9 @@ test('Registration creates profile and nickname atomically, never persists a pas
   assert.equal(commit.writes.length, 2);
   assert.equal(commit.writes[0].update.fields.status.stringValue, 'active');
   assert.ok(commit.writes[1].update.name.endsWith('/nicknames/playerone'));
-  assert.deepEqual(store.saved, { refreshToken: 'refresh-token' });
+  assert.equal(store.saved.refreshToken, 'refresh-token');
+  assert.deepEqual(Object.keys(store.saved).sort(), ['profile', 'refreshToken']);
+  assert.deepEqual({ ...store.saved.profile, verifiedAt: 0 }, { uid: 'uid-one', email: 'one@example.invalid', nickname: 'PlayerOne', status: 'active', verifiedAt: 0 });
   assert.equal(JSON.stringify(auth.publicUser()).includes('token'), false);
   assert.equal(JSON.stringify(store.saved).includes('ExampleOnly'), false);
 });
@@ -78,8 +80,39 @@ test('saved login recovers after quota cooldown without entering password',async
  const {auth,store}=fixture();await auth.login({email:'one@example.invalid',password:'ExampleOnly123!',remember:true});
  const original=auth.fetcher;let limited=true;
  const recovered=new AuthService(config,store,async(url,options)=>limited&&url.includes('firestore.googleapis.com')?Response.json({error:{status:'RESOURCE_EXHAUSTED'}},{status:429}):original(url,options));
- await assert.rejects(recovered.restore(),/429/);assert.equal(recovered.publicUser().status,'unavailable');assert.equal(recovered.restorePending,true);
+ await assert.rejects(recovered.restore(),/429/);assert.equal(recovered.publicUser().status,'offline');assert.equal((await recovered.gameUser()).offline,true);assert.equal(recovered.restorePending,true);
  limited=false;const now=Date.now();t.mock.method(Date,'now',()=>now+300001);
  await recovered.restore();assert.equal(recovered.publicUser().nickname,'PlayerOne');assert.equal(recovered.restorePending,false);
 });
 
+
+test('saved active profile starts the game while login services are unreachable',async t=>{
+ const {auth,store}=fixture();await auth.login({email:'one@example.invalid',password:'ExampleOnly123!',remember:true});
+ const offline=new AuthService(config,store,async()=>{throw new Error('offline');});
+ await assert.rejects(offline.restore(),e=>e.code==='NETWORK');
+ assert.equal(offline.publicUser().status,'offline');
+ const user=await offline.gameUser();assert.equal(user.nickname,'PlayerOne');assert.equal(user.offline,true);
+ assert.equal(JSON.stringify(user).includes('token'),false);
+ const now=Date.now();t.mock.method(Date,'now',()=>now+15*24*3600*1000);
+ await assert.rejects(offline.gameUser(),e=>e.code==='NETWORK');assert.equal(offline.publicUser().status,'unavailable');
+});
+test('offline play is refused for blocked, signed-out or rejected accounts',async()=>{
+ const blocked=fixture('blocked');await blocked.auth.login({email:'one@example.invalid',password:'ExampleOnly123!',remember:true});
+ const a=new AuthService(config,blocked.store,async()=>{throw new Error('offline');});await a.restore().catch(()=>{});
+ await assert.rejects(a.gameUser(),e=>e.code==='NETWORK');
+ const ok=fixture();await ok.auth.login({email:'one@example.invalid',password:'ExampleOnly123!',remember:true});
+ const saved=structuredClone(ok.store.saved);
+ const denied=new AuthService(config,ok.store,async()=>Response.json({error:{message:'USER_DISABLED'}},{status:400}));
+ await assert.rejects(denied.restore());await assert.rejects(denied.gameUser(),/Войдите/);
+ ok.store.saved=saved;const forbidden=new AuthService(config,ok.store,async(url)=>url.includes('firestore')?Response.json({},{status:403}):ok.auth.fetcher(url,{}));
+ await forbidden.restore().catch(()=>{});await assert.rejects(forbidden.gameUser(),/доступа/);
+ await ok.auth.logout();assert.equal(ok.store.saved,null);
+});
+test('data API quota pause is short and honours Retry-After; Google pause stays long',async t=>{
+ let calls=0;const auth=new AuthService(config,storage(),async url=>{calls++;return new Response('{}',{status:429,headers:url.includes('retry')?{'retry-after':'20'}:{}});});
+ const now=Date.now();let clock=now;t.mock.method(Date,'now',()=>clock);
+ await auth.fetcher('https://data.example.invalid/x',{});await assert.rejects(auth.fetcher('https://data.example.invalid/x',{}),e=>e.service==='astral-data');
+ clock=now+61000;await auth.fetcher('https://data.example.invalid/x',{});assert.equal(calls,2);
+ await auth.fetcher('https://retry.example.invalid/x',{});clock+=21000;await auth.fetcher('https://retry.example.invalid/x',{});assert.equal(calls,4);
+ await auth.fetcher('https://securetoken.googleapis.com/v1/token',{});clock+=61000;await assert.rejects(auth.fetcher('https://securetoken.googleapis.com/v1/token',{}),e=>e.service==='firebase-auth');
+});

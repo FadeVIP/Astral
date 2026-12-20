@@ -110,8 +110,8 @@ app.on('browser-window-created',(_,win)=>{
    await screenshot('catalog-admin.png');
    await js("document.getElementById('packForm').requestSubmit()");await waitFor("!adminWorking && editingPack !== null");assert.equal(writeCount,2);
    const catalogState=(await call('state')).value;assert.equal(catalogState.packs.length,2);assert.equal(JSON.stringify(catalogState).includes('isolated-test-token'),false);
-   assert.equal(catalogState.packs[1].coverImage,cover);
-   const id=catalogState.packs[1].id;assert.equal((await call('selectPack',id)).value.pack.id,id);
+   assert.equal(catalogState.packs[0].coverImage,cover);
+   const id=catalogState.packs[0].id;assert.equal((await call('selectPack',id)).value.pack.id,id);
    await js('refresh().then(()=>showView(false))');await js("document.getElementById('notice').hidden=true");await screenshot('catalog-library.png');
    await waitFor("!document.getElementById('heroCustomCover').hidden && document.getElementById('heroCustomCover').naturalWidth>0");
    await win.setSize(920,700);await new Promise(r=>setTimeout(r,100));assert.equal(await js('document.documentElement.scrollWidth > innerWidth'),false);

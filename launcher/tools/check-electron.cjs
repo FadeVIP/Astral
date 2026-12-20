@@ -24,7 +24,7 @@ if (packaged) {
 const helperBuild = JSON.parse(fs.readFileSync(path.join(root,'assets/launcher-update-helper.exe.json')));
 const hash = file => require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
 if(helperBuild.sourceSha256 !== hash('src/LauncherUpdateHelper.cs') || helperBuild.sha256 !== hash('assets/launcher-update-helper.exe'))throw Error('Rebuild the launcher update helper before testing or publishing');
-const cases = packaged ? [['auth-ipc-electron.cjs', 'AUTH_IPC_PASS'], ['catalog-ipc-electron.cjs','CATALOG_IPC_PASS']] : [['ipc-electron.cjs', 'PASS: registration IPC'], ['auth-ipc-electron.cjs', 'AUTH_IPC_PASS'], ['catalog-ipc-electron.cjs','CATALOG_IPC_PASS']];
+const cases = packaged ? [['auth-ipc-electron.cjs', 'AUTH_IPC_PASS'], ['catalog-ipc-electron.cjs','CATALOG_IPC_PASS'], ['shop-ui-electron.cjs','SHOP_UI_PASS']] : [['ipc-electron.cjs', 'PASS: registration IPC'], ['auth-ipc-electron.cjs', 'AUTH_IPC_PASS'], ['catalog-ipc-electron.cjs','CATALOG_IPC_PASS'], ['shop-ui-electron.cjs','SHOP_UI_PASS']];
 for (const [file, marker] of cases) {
   const result = spawnSync(require('electron'), [path.join(root, 'tests', file)], { env, encoding: 'utf8', timeout: 60000, windowsHide: true });
   if (result.status !== 0 || !result.stdout?.includes(marker)) {

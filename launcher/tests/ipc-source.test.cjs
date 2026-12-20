@@ -21,7 +21,7 @@ test('accepts the exact local main frame with equivalent URL encodings and fragm
   }
 });
 test('rejects remote, inherited-origin, different-file and query URLs', () => {
-  for (const url of ['https://astral-delta-gules.vercel.app/', 'about:blank', 'data:text/html,hi', 'file://other-host/share/index.html', pathToFileURL(uiPath + '.evil').href, pathToFileURL(uiPath).href + '?redirect=evil', 'invalid']) {
+  for (const url of ['https://astral-mine-web.vercel.app/', 'about:blank', 'data:text/html,hi', 'file://other-host/share/index.html', pathToFileURL(uiPath + '.evil').href, pathToFileURL(uiPath).href + '?redirect=evil', 'invalid']) {
     const { event, window } = fixture(url);
     assert.equal(isTrustedSender(event, window, uiPath), false, url);
   }

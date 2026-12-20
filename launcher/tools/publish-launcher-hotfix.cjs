@@ -10,8 +10,11 @@ if(preview&&promote)throw Error('Choose preview or promote, not both');
 const repo = '/repos/FadeVIP/astral-launcher-downloads';
 const oldURL = /https:\/\/github\.com\/FadeVIP\/astral-launcher-downloads\/releases\/download\/v\d+\.\d+\.\d+\/Astral-Launcher-\d+\.\d+\.\d+-x64-signed\.exe/g;
 const newURL = `https://github.com/FadeVIP/astral-launcher-downloads/releases/download/${tag}/Astral-Launcher-${version}-x64-signed.exe`;
-const credential = spawnSync('git', ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\nusername=FadeVIP\n\n', encoding: 'utf8', env: { ...process.env, GCM_INTERACTIVE: 'never', GIT_TERMINAL_PROMPT: '0' } });
-const token = (credential.stdout || '').split('\n').find(x => x.startsWith('password='))?.slice(9).trim();
+let token = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+if (!token) {
+  const credential = spawnSync('git', ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\nusername=FadeVIP\n\n', encoding: 'utf8', env: { ...process.env, GCM_INTERACTIVE: 'never', GIT_TERMINAL_PROMPT: '0' } });
+  token = (credential.stdout || '').split('\n').find(x => x.startsWith('password='))?.slice(9).trim();
+}
 if (!token) throw Error('GitHub credential unavailable');
 const headers = { Authorization: 'Bearer ' + token, 'User-Agent': 'Astral-hotfix-publisher' };
 async function api(route, method = 'GET', body) {
@@ -26,7 +29,8 @@ function editPage(html) {
   return html.replaceAll(oldURL, newURL)
     .replace('установит сборку с Google Drive и подключит вас к официальному серверу', 'установит сборку и обновления для локальной игры')
     .replace(/Версия \d+\.\d+\.\d+ ·/g, 'Версия ' + version + ' ·')
-    .replace(/Версия \d+\.\d+\.\d+, около \d+ МБ/g, 'Версия ' + version + ', около ' + megabytes + ' МБ');
+    .replace(/Версия \d+\.\d+\.\d+, около \d+ МБ/g, 'Версия ' + version + ', около ' + megabytes + ' МБ')
+    .replace('Подпись RikiMarci Studio — самоподписанная.', 'Подпись FadeVIP — самоподписанная.');
 }
 async function main() {
   // A release must pass the packaged runtime checks, even if build was invoked
@@ -50,7 +54,7 @@ async function main() {
   }
   fs.writeFileSync(path.join(root, 'launcher/dist/astral-pack-manifest.json'), manifestBytes);
   console.log('PRESERVED_PACK_REVISION ' + manifest.revision);
-  const files = [`Astral-Launcher-${version}-x64-signed.exe`, `Astral-Launcher-${version}-x64-signed.exe.sha256`, 'RikiMarci-Studio-Free.cer', 'astral-pack-manifest.json', 'astral-launcher-update.json'];
+  const files = [`Astral-Launcher-${version}-x64-signed.exe`, `Astral-Launcher-${version}-x64-signed.exe.sha256`, 'FadeVIP-Code-Signing.cer', 'astral-pack-manifest.json', 'astral-launcher-update.json'];
   if(process.argv.includes('--theme-asset'))files.push('astral-atmosphere-0.1.0.jar');
   if(process.argv.includes('--minepass-assets'))files.push(...require('../src/minepass-mods.cjs').FILES);
   if((process.argv.includes('--local-minepass')||process.argv.includes('--atmosphere')))files.push(...manifest.files.filter(f=>f.source==='release'&&f.url.includes('/download/'+tag+'/')).map(f=>path.basename(f.path)));
@@ -125,8 +129,9 @@ async function main() {
     const html = Buffer.from(remote.content, 'base64').toString('utf8');
     const edited = editPage(html);
     if (html !== edited) changes.push({ path: file, mode: '100644', type: 'blob', content: edited });
+    // The local site copy is optional; the published site is the GitHub repository above.
     const local = path.join(root, file);
-    fs.writeFileSync(local, editPage(fs.readFileSync(local, 'utf8')));
+    if (fs.existsSync(local)) fs.writeFileSync(local, editPage(fs.readFileSync(local, 'utf8')));
   }
   if (changes.length) {
     const tree = await api(site + '/git/trees', 'POST', { base_tree: commit.tree.sha, tree: changes });

@@ -40,17 +40,25 @@ async function call(action, ...args) {
 }
 function bytes(value) { return value >= 1024 ** 3 ? (value / 1024 ** 3).toFixed(2) + ' ГБ' : (value / 1024 ** 2).toFixed(1) + ' МБ'; }
 function modLabel(n){return n+' '+(n%100>=11&&n%100<=14?'модов':n%10===1?'мод':n%10>=2&&n%10<=4?'мода':'модов');}
-function showView(settings) {
-  document.body.dataset.view = settings ? 'settings' : 'home';
-  $('adminView').hidden = true;
-  $('adminNav').classList.remove('selected');
-  $('adminNav').removeAttribute('aria-current');
-  $('homeView').hidden = settings;
-  $('settingsView').hidden = !settings;
-  $('homeNav').classList.toggle('selected', !settings);
-  $('settingsNav').classList.toggle('selected', settings);
-  if (settings) { $('homeNav').removeAttribute('aria-current'); $('settingsNav').setAttribute('aria-current', 'page'); }
-  else { $('settingsNav').removeAttribute('aria-current'); $('homeNav').setAttribute('aria-current', 'page'); }
+function showView(view) {
+  if (view === true) view = 'settings';
+  else if (!view) view = 'home';
+  if (!['home', 'settings', 'shop', 'admin'].includes(view)) view = 'home';
+  document.body.dataset.view = view;
+  const sections = { home: 'homeView', settings: 'settingsView', shop: 'shopView', admin: 'adminView' };
+  for (const [name, id] of Object.entries(sections)) {
+    const section = $(id);
+    if (section) section.hidden = name !== view;
+  }
+  const navs = { home: 'homeNav', settings: 'settingsNav', shop: 'shopNav', admin: 'adminNav' };
+  for (const [name, id] of Object.entries(navs)) {
+    const button = $(id);
+    if (!button) continue;
+    const selected = navs[view] === id;
+    button.classList.toggle('selected', selected);
+    if (selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
   if (state) render();
 }
 function render() {
@@ -89,7 +97,7 @@ function render() {
   $('repairButton').disabled = busy || state.gameOpen || !state.installed;
   $('uninstallPack').disabled = busy || state.gameOpen || !state.installed;
   $('accountName').textContent = state.user?.nickname || 'Аккаунт Astral';
-  $('accountStatus').textContent = !state.user ? 'Войдите, чтобы играть' : state.user.guest ? 'Гость · локальный ник' : state.user.status === 'active' ? 'Участник Astral' : state.user.status === 'unavailable' ? 'Вход сохранён · профиль недоступен' : 'Доступ не подтверждён';
+  $('accountStatus').textContent = !state.user ? 'Войдите, чтобы играть' : state.user.guest ? 'Гость · локальный ник' : state.user.status === 'active' ? 'Участник Astral' : state.user.status === 'unavailable' ? 'Вход сохранён · профиль недоступен' : state.user.status === 'offline' ? 'Нет связи · играем по сохранённому профилю' : 'Доступ не подтверждён';
   $('accountButton').textContent = state.user?.status === 'active' ? 'Мой аккаунт ↗' : 'Вход / Регистрация ↗';
   $('rememberInput').disabled = !state.canRemember;
   if (!state.canRemember) $('rememberInput').checked = false;
@@ -119,7 +127,12 @@ function updateProgress(value) {
 }
 async function refresh() { state = await call('state'); busy = state.busy; render(); }
 async function action(fn) { try { await fn(); } catch (error) { notice(error.message); } }
+function openShopView(tab) {
+  if (typeof window.openShop === 'function') window.openShop(tab);
+  else showView('shop');
+}
 $('homeNav').onclick = () => showView(false);
+$('shopNav').onclick = () => openShopView('acoin');
 $('settingsNav').onclick = $('adjustMemory').onclick = () => showView(true);
 $('siteButton').onclick = () => action(() => call('openSite'));
 $('driveButton').onclick = () => action(() => call('openDrive'));
@@ -180,7 +193,7 @@ function openAuth() {
   if(signed)document.querySelector('.auth-tabs').hidden=true;
   if (signed) {
     $('authTitle').textContent = 'Твой аккаунт';
-    $('signedInDetails').textContent = `${state.user.nickname} · ${state.user.guest?'Гостевой режим':state.user.email} · ${state.user.guest?'Без аккаунта':state.user.status === 'active' ? 'Доступ открыт' : state.user.status === 'unavailable' ? 'Вход подтверждён. Ждём восстановления базы; повторять вход не нужно.' : 'Доступ приостановлен'}`;
+    $('signedInDetails').textContent = `${state.user.nickname} · ${state.user.guest?'Гостевой режим':state.user.email} · ${state.user.guest?'Без аккаунта':state.user.status === 'active' ? 'Доступ открыт' : state.user.status === 'unavailable' ? 'Вход подтверждён. Ждём восстановления базы; повторять вход не нужно.' : state.user.status === 'offline' ? 'Нет связи с сервисом входа. Играть можно по сохранённому профилю; вход восстановится сам.' : 'Доступ приостановлен'}`;
   } else if (state?.user?.email) $('emailInput').value = state.user.email;
   $('authDialog').showModal();
 }
@@ -226,6 +239,7 @@ $('resetPassword').onclick = async () => {
 refresh().then(() => { if (state.authNotice) notice(state.authNotice); }).catch(error => notice('Не удалось загрузить настройки: ' + error.message));
 
 
+function packPriceLabel(value) { return Number(value || 0).toLocaleString('ru-RU'); }
 function renderCatalog() {
   $('adminNav').hidden = !state.admin;
   $('adminNav').disabled = busy || state.gameOpen;
@@ -242,20 +256,57 @@ function renderCatalog() {
   document.querySelector('.hero-edition small').textContent=state.pack.id==='astral'?'CLIENT OPTIMIZED':state.pack.version;
   $('refreshCatalog').disabled = busy || state.gameOpen || authWorking;
   $('refreshCatalog').title = state.catalogMessage || '';
-  const key = JSON.stringify([state.packs,state.pack.id,busy,state.gameOpen,state.settings.favorites]);
+  const favorites = new Set(state.settings.favorites || []), ownedPacks = new Set(state.ownedPacks || []);
+  const key = JSON.stringify([state.packs,state.pack.id,busy,state.gameOpen,state.settings.favorites,state.ownedPacks]);
   if ($('packCards').dataset.key === key) return;
   $('packCards').dataset.key = key;
   $('packCards').replaceChildren();
-  for (const pack of [...(state.packs || [])].sort((a,b)=>Number(state.settings.favorites?.includes(b.id))-Number(state.settings.favorites?.includes(a.id)))) {
-    const button = document.createElement('button'); button.className = 'pack-card'; button.dataset.cover = pack.cover;
-    button.classList.toggle('active',pack.id === state.pack.id); button.setAttribute('aria-pressed',String(pack.id === state.pack.id));
-    button.disabled = busy || state.gameOpen;
+  const updatedAt = pack => Number.isFinite(Date.parse(pack?.updatedAt)) ? Date.parse(pack.updatedAt) : 0;
+  const sorted = [...(state.packs || [])].sort((a,b)=>
+    Number(favorites.has(b.id)) - Number(favorites.has(a.id))
+    || updatedAt(b) - updatedAt(a)
+    || String(a.name || '').localeCompare(String(b.name || ''), 'ru')
+    || String(a.id || '').localeCompare(String(b.id || '')));
+  for (const pack of sorted) {
+    const card = document.createElement('article'); card.className = 'pack-card'; card.dataset.cover = pack.cover; card.dataset.packId = pack.id;
+    const active = pack.id === state.pack.id, lockedByBusy = busy || state.gameOpen;
+    card.classList.toggle('active', active);
+    const price = Number.isSafeInteger(pack.price) && pack.price >= 0 ? pack.price : 0;
+    const owned = ownedPacks.has(pack.id), locked = price > 0 && !owned;
+    const select = document.createElement('button'); select.type = 'button'; select.className = 'pack-card-select';
+    select.disabled = lockedByBusy; select.setAttribute('aria-pressed', String(active));
+    select.setAttribute('aria-label', `Выбрать сборку ${pack.name}`);
     const icon = document.createElement('span'); icon.className='pack-card-art';
     if(pack.coverImage)icon.style.backgroundImage='url("'+pack.coverImage+'")';
-    const copy = document.createElement('span'); const name=document.createElement('strong'); name.textContent=pack.name;
-    const meta = document.createElement('small');meta.textContent=`${pack.minecraft} · Forge · ${modLabel(pack.modCount)}`;copy.append(name,meta);
-    button.append(icon,copy);button.onclick=()=>action(async()=>{state=await call('selectPack',pack.id);render();});
-    $('packCards').append(button);
+    const copy = document.createElement('span'); copy.className='pack-card-copy';
+    const name=document.createElement('strong'); name.textContent=pack.name;
+    const meta = document.createElement('small');meta.textContent=`${pack.minecraft} · Forge · ${modLabel(pack.modCount)}`;
+    const priceTag = document.createElement('small'); priceTag.className = 'pack-card-price';
+    if (price > 0) {
+      priceTag.textContent = owned ? '✓ Куплена' : `${packPriceLabel(price)} Acoin`;
+      if (owned) priceTag.classList.add('is-owned');
+      if (locked) priceTag.classList.add('is-locked');
+      copy.append(name,meta,priceTag);
+    } else {
+      copy.append(name,meta);
+    }
+    select.append(icon,copy);
+    select.onclick = () => { if(locked){ notice(`Сборка «${pack.name}» стоит ${packPriceLabel(price)} Acoin. Нажмите «Купить», чтобы приобрести её.`); return; } action(async()=>{state=await call('selectPack',pack.id);render();}); };
+    const favorite = document.createElement('button'); favorite.type='button'; favorite.className='pack-card-favorite';
+    const isFavorite=favorites.has(pack.id); favorite.textContent=isFavorite?'★':'☆'; favorite.disabled=lockedByBusy;
+    favorite.setAttribute('aria-pressed',String(isFavorite));
+    favorite.setAttribute('aria-label',isFavorite?`Убрать сборку ${pack.name} из избранного`:`Добавить сборку ${pack.name} в избранное`);
+    favorite.title=isFavorite?'Убрать из избранного':'В избранное';
+    favorite.onclick=event=>{event.stopPropagation?.();action(async()=>{state=await call('favorite',pack.id);render();});};
+    card.append(select,favorite);
+    if (locked) {
+      const buy = document.createElement('button'); buy.type='button'; buy.className='pack-card-buy';
+      buy.disabled = lockedByBusy || authWorking; buy.textContent = `Купить · ${packPriceLabel(price)} Acoin`;
+      buy.onclick = event => { event.stopPropagation?.(); action(async()=>{ state=await call('packBuy',pack.id); render(); notice(`Сборка «${pack.name}» приобретена за ${packPriceLabel(price)} Acoin.`); if(typeof refreshExtras==='function'){try{Promise.resolve(refreshExtras(true)).catch(()=>{});}catch{}} }); };
+      card.append(buy);
+    }
+    card.onclick = event => { if(event.target === card) select.click(); };
+    $('packCards').append(card);
   }
 }
 window.astral.onCatalogChanged(()=>refresh().catch(()=>{}));
@@ -263,9 +314,11 @@ $('refreshCatalog').onclick=()=>action(async()=>{ $('refreshCatalog').disabled=t
 const catalogTimer = setInterval(()=>{if(!busy&&!authWorking&&!state?.gameOpen&&$('adminView').hidden)call('refreshCatalog').then(value=>{state=value;render();}).catch(()=>{});},120000);
 window.addEventListener('beforeunload',()=>clearInterval(catalogTimer));
 function readDraft() {
+  const free = $('packFree').checked, rawPrice = $('packPrice').value.trim();
+  const price = free ? 0 : rawPrice === '' ? NaN : Number(rawPrice);
   return {id:editingPack?.id,updatedAt:editingPack?.updatedAt,analysisId,name:$('packName').value,version:$('packVersion').value,
     description:$('packDescription').value,driveUrl:$('packDrive').value,minecraft:$('packMinecraft').value.trim(),forge:$('packForge').value.trim(),
-    showServer:false,serverAddress:'',cover:document.querySelector('input[name=packCover]:checked').value,coverImage:customCoverImage,published:$('packPublished').checked};
+    showServer:false,serverAddress:'',cover:document.querySelector('input[name=packCover]:checked').value,coverImage:customCoverImage,published:$('packPublished').checked,price};
 }
 function formIdentity() {return [$('packDrive').value.trim(),$('packMinecraft').value.trim(),$('packForge').value.trim()].join('|');}
 function editPack(pack) {
@@ -277,6 +330,9 @@ function editPack(pack) {
   $('packDrive').value=pack ? `https://drive.google.com/file/d/${pack.driveFileId}/view` : '';
   document.querySelector(`input[name=packCover][value="${pack?.cover || 'citadel'}"]`).checked=true;
   $('packPublished').checked=pack?.published !== false;
+  const savedPrice = Number.isSafeInteger(pack?.price) && pack.price > 0 ? pack.price : 0;
+  $('packFree').checked = savedPrice === 0;
+  $('packPrice').value = savedPrice > 0 ? String(savedPrice) : '';
   $('deletePack').hidden=!pack || pack.id==='astral';
   verifiedIdentity=pack ? formIdentity() : '';
   $('analysisResult').textContent=pack?.id==='astral' ? 'Все настройки доступны. При смене ZIP, Minecraft или Forge сначала проверь архив. Новая базовая сборка установится отдельно от прежних миров.' : pack ? `${pack.modCount} модов · ${bytes(pack.archiveBytes)} · Java ${pack.java.major || 17}. Изменение ссылки или версий потребует проверки.` : 'Сначала проверь ZIP: проверка скачает архив на этот компьютер.';
@@ -297,15 +353,21 @@ function updateEditor(){
   $('coverChoices').dataset.custom=String(!!customCoverImage);
   $('customCoverStatus').textContent=customCoverImage?'Используется свой фон. После сохранения он появится в лаунчере и на сайте.':'PNG, JPG или WebP до 10 МБ. Лучше всего подойдёт горизонтальное изображение.';
   for (const input of $('packForm').querySelectorAll('input,textarea')) input.disabled=adminWorking;
+  const free=$('packFree').checked;
+  $('packFree').disabled=adminWorking;
+  $('packPriceField').hidden=free;
+  $('packPrice').disabled=adminWorking || free;
+  $('packPrice').required=!free;
+  $('packPrice').min=free?'0':'1';
 
   $('analyzePack').hidden=false;
 }
 async function loadAdmin(){
   adminPacks=await call('adminPacks');$('adminPackList').replaceChildren();
-  for(const pack of adminPacks){const b=document.createElement('button');b.className='admin-pack-item';b.dataset.packId=pack.id;const title=document.createElement('strong');title.textContent=pack.name;const small=document.createElement('small');small.textContent=pack.id==='astral'?'Основная сборка · полное редактирование':`${pack.minecraft} · ${pack.published?'Опубликована':'Скрыта'}`;b.append(title,small);b.onclick=()=>{if(!adminWorking)editPack(pack);};$('adminPackList').append(b);}
+  for(const pack of adminPacks){const b=document.createElement('button');b.className='admin-pack-item';b.dataset.packId=pack.id;const title=document.createElement('strong');title.textContent=pack.name;const small=document.createElement('small');const paid=Number.isSafeInteger(pack.price)&&pack.price>0;const priceLabel=paid?` · ${pack.price.toLocaleString('ru-RU')} Acoin`:'';small.textContent=pack.id==='astral'?`Основная сборка · полное редактирование${priceLabel}`:`${pack.minecraft} · ${pack.published?'Опубликована':'Скрыта'}${priceLabel}`;b.append(title,small);b.onclick=()=>{if(!adminWorking)editPack(pack);};$('adminPackList').append(b);}
   if(!adminPacks.length)$('adminPackList').textContent='Дополнительных сборок пока нет.';
 }
-$('adminNav').onclick=()=>action(async()=>{await loadAdmin();showView(false);document.body.dataset.view='admin';$('homeView').hidden=true;$('adminView').hidden=false;$('homeNav').classList.remove('selected');$('homeNav').removeAttribute('aria-current');$('adminNav').classList.add('selected');$('adminNav').setAttribute('aria-current','page');editPack(null);render();});
+$('adminNav').onclick=()=>action(async()=>{await loadAdmin();showView('admin');editPack(null);render();});
 $('newPack').onclick=()=>editPack(null);
 $('choosePackCover').onclick=()=>action(async()=>{
   adminWorking=true;updateEditor();
@@ -314,6 +376,7 @@ $('choosePackCover').onclick=()=>action(async()=>{
 });
 $('removePackCover').onclick=()=>{customCoverImage='';updateEditor();};
 document.querySelectorAll('input[name=packCover]').forEach(input=>input.addEventListener('change',()=>{customCoverImage='';updateEditor();}));
+$('packFree').onchange=()=>{if(!$('packFree').checked&&!$('packPrice').value.trim())$('packPrice').value='';updateEditor();};
 $('packForm').oninput=()=>updateEditor();
 $('analyzePack').onclick=()=>action(async()=>{
   if(!$('packForm').reportValidity())return;

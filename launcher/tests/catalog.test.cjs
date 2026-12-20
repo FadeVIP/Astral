@@ -47,7 +47,8 @@ test('Publishing requires a current admin role and never sends tokens to pack ho
  const directory=await temp(t);let enabled=false,signed=true,writes=0;
  const auth={session:{uid:'u1',idToken:'fixture-token'},publicUser:()=>signed?{status:'active'}:null,refresh:async()=>{},requireAccess:async()=>{if(!signed)throw Error('signed out');}};
  const catalog=new CatalogService(builtin.firebase,auth,directory,async(url,options)=>{
-  assert.ok(url.startsWith('https://firestore.googleapis.com/'));if(url.includes('launcherAdmins/'))return Response.json({fields:encode({enabled}).mapValue.fields});
+  const accountBase=builtin.firebase.dataApiUrl||`https://firestore.googleapis.com/v1/projects/${builtin.firebase.projectId}/databases/(default)/documents`;
+  assert.ok(url.startsWith(accountBase+'/'));if(url.includes('launcherAdmins/'))return Response.json({fields:encode({enabled}).mapValue.fields});
   if(url.includes('pageSize='))return Response.json({documents:[]});
   if(options.method==='PATCH'){writes++;return Response.json({});}return Response.json({}, {status:404});
  });

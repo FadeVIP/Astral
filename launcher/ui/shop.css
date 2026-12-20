@@ -1,0 +1,84 @@
+/* Astral shop: donation/Acoin top-up and cosmetics showcase. */
+body>.sidebar .acoin-row{display:flex;align-items:stretch;gap:8px;width:100%;min-width:0}
+body>.sidebar .acoin-row .acoin-badge{flex:1 1 auto;width:auto;min-width:0;margin:0}
+body>.sidebar .acoin-topup{flex:0 0 48px;width:48px;min-height:48px;display:grid;place-items:center;border:1px solid #cfaa5e66;border-radius:12px;background:#cfaa5e18;color:#eacb85;font:600 24px/1 'Segoe UI',sans-serif;cursor:pointer;transition:border-color .16s,background .16s,transform .16s}
+body>.sidebar .acoin-topup:hover{background:#cfaa5e2e;border-color:#eacb85;transform:translateY(-1px)}
+body>.sidebar .acoin-topup:active{transform:translateY(0)}
+@media(max-height:740px){body>.sidebar .acoin-topup{flex-basis:42px;width:42px;min-height:42px;font-size:21px}}
+
+#shopView{--shop-coin:#eacb85;--shop-coin-soft:#cfaa5e20;--shop-coin-edge:#cfaa5e66;--shop-good:#8fe0b8;display:flex;flex-direction:column;gap:16px;flex:1 1 auto;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;padding:0 4px 18px 0;margin-bottom:16px;color:var(--text);scrollbar-width:thin;scrollbar-color:#493353 transparent}
+body[data-theme=light] #shopView{--shop-coin:#8a5a12;--shop-coin-soft:#f7edd8;--shop-coin-edge:#d8b678;--shop-good:#1d7a55}
+
+.shop-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap;padding-top:8px}
+.shop-heading h1{font-size:32px;line-height:1.1;letter-spacing:-1px;font-weight:720;margin:8px 0 6px;color:var(--text)}
+.shop-heading p{font-size:12px;line-height:1.6;color:var(--subtle);margin:0}
+.shop-heading .eyebrow{color:var(--subtle)}
+.shop-heading-side{display:flex;flex-direction:column;align-items:flex-end;gap:10px;min-width:0}
+.shop-rate{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border:1px solid var(--shop-coin-edge);border-radius:999px;background:var(--shop-coin-soft);color:var(--shop-coin);font-size:11px;line-height:1.2;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+.shop-rate::before{content:'◈';font-size:12px;line-height:1;opacity:.9}
+.shop-tabs{display:flex;gap:6px;padding:4px;border:1px solid var(--edge);border-radius:14px;background:var(--surface-soft)}
+.shop-tab{border:0;border-radius:10px;padding:10px 14px;background:transparent;color:var(--subtle);font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer}
+.shop-tab:hover{color:var(--text)}
+.shop-tab[aria-selected=true]{background:var(--accent-soft);color:var(--text);box-shadow:inset 0 0 0 1px var(--accent)}
+
+.shop-panel{display:flex;flex-direction:column;gap:16px;min-width:0}
+.shop-balance-card{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:22px 24px;border:1px solid var(--edge);border-radius:18px;background:linear-gradient(125deg,var(--accent-soft),var(--surface) 62%);color:var(--text);box-shadow:0 12px 34px #00000012}
+.shop-balance-copy{flex:1 1 320px;min-width:0}
+.shop-kicker{display:block;font-size:9px;letter-spacing:1.7px;font-weight:600;color:var(--subtle)}
+.shop-balance-line{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;margin:8px 0}
+.shop-balance{font-size:36px;line-height:1.05;font-weight:750;letter-spacing:-1px;color:var(--shop-coin);font-variant-numeric:tabular-nums}
+.shop-balance-unit{font-size:13px;font-weight:600;color:var(--shop-coin)}
+.shop-balance-copy p{font-size:12px;line-height:1.6;color:var(--subtle);margin:0;max-width:620px}
+.shop-balance-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.shop-link-status{min-height:16px;font-size:11px;line-height:1.5;color:var(--accent);margin:-8px 0}
+
+.shop-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.shop-card{display:flex;flex-direction:column;min-width:0;padding:22px;border:1px solid var(--edge);border-radius:18px;background:var(--surface);color:var(--text)}
+.shop-donate-card{background:linear-gradient(150deg,var(--shop-coin-soft),var(--surface) 58%)}
+.shop-card h2{font-size:18px;line-height:1.25;font-weight:650;color:var(--text);margin:8px 0 10px}
+.shop-card p{font-size:12px;line-height:1.7;color:var(--subtle);margin:0 0 14px}
+.shop-steps{margin:0 0 16px;padding-left:20px;display:grid;gap:5px;font-size:12px;line-height:1.65;color:var(--subtle)}
+.shop-card-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:auto}
+.shop-card .secondary{font-size:12px}
+.shop-card .shop-link-status{margin:10px 0 0}
+#shopDonate.primary{min-width:0;padding:12px 16px;gap:10px;font-size:12px;white-space:normal}
+
+.shop-packages-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:4px}
+.shop-packages-heading h2{font-size:18px;font-weight:650;margin:0;color:var(--text)}
+.shop-packages-heading span{font-size:11px;color:var(--subtle)}
+.shop-packages{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
+.shop-package{display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-width:0;padding:17px;border:1px solid var(--edge);border-radius:16px;background:var(--surface);color:var(--text);text-align:left;cursor:pointer;transition:border-color .16s,background .16s,transform .16s,box-shadow .16s}
+.shop-package:hover{border-color:var(--accent);transform:translateY(-1px)}
+.shop-package[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:linear-gradient(150deg,var(--accent-soft),var(--surface) 75%)}
+.shop-package-icon{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--shop-coin-soft);color:var(--shop-coin);font-size:20px}
+.shop-package strong{font-size:14px;font-weight:650;color:var(--text)}
+.shop-package-amount{font-size:21px;font-weight:750;letter-spacing:-.4px;color:var(--shop-coin);font-variant-numeric:tabular-nums}
+.shop-package small{font-size:11px;line-height:1.55;color:var(--subtle)}
+.shop-package-cta{margin-top:auto;padding-top:6px;font-size:11px;font-weight:600;color:var(--accent)}
+
+.shop-order{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:18px 20px;border:1px solid var(--accent);border-radius:16px;background:var(--accent-soft);color:var(--text)}
+.shop-order>div:first-child{flex:1 1 300px;min-width:0}
+.shop-order p{font-size:12px;line-height:1.65;color:var(--text);margin:6px 0 0;white-space:pre-line;overflow-wrap:anywhere}
+.shop-order-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#shopCopyOrder.primary{min-width:0;padding:11px 15px;font-size:12px;gap:10px}
+.shop-order .secondary{font-size:12px}
+.shop-order .shop-link-status{flex-basis:100%;margin:0;color:var(--subtle);font-size:11px;white-space:normal}
+
+.shop-disclaimer{margin:0;padding:11px 14px;border:1px dashed var(--edge);border-radius:12px;font-size:10px;line-height:1.65;color:var(--subtle)}
+
+.shop-cosmetics-hero h2{font-size:22px;margin:8px 0;font-weight:700;letter-spacing:-.4px;color:var(--text)}
+#shopOpenWardrobe{min-width:0;padding:12px 16px;gap:12px;white-space:nowrap;font-size:12px}
+.shop-cosmetics-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.shop-cosmetics-heading p{font-size:12px;line-height:1.6;color:var(--subtle);margin:0}
+.shop-cosmetics-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.shop-cosmetic-card{display:flex;flex-direction:column;gap:4px;min-width:0;padding:10px;border:1px solid var(--edge);border-radius:16px;background:var(--surface);color:var(--text);text-align:left;cursor:pointer;transition:border-color .16s,transform .16s,background .16s}
+.shop-cosmetic-card:hover{border-color:var(--accent);transform:translateY(-1px);background:var(--surface-soft)}
+.shop-cosmetic-card canvas{display:block;width:100%;height:108px;object-fit:contain}
+.shop-cosmetic-card strong{font-size:12px;line-height:1.4;font-weight:600;min-height:34px;overflow-wrap:anywhere;color:var(--text)}
+.shop-cosmetic-card small{font-size:11px;font-weight:600;color:var(--shop-coin)}
+.shop-cosmetic-card small.is-owned{color:var(--shop-good)}
+.shop-empty{grid-column:1/-1;margin:0;padding:26px;border:1px dashed var(--edge);border-radius:16px;text-align:center;font-size:12px;color:var(--subtle)}
+
+@media(max-width:980px){.shop-columns{grid-template-columns:1fr}.shop-heading h1{font-size:27px}}
+@media(max-width:650px){.shop-heading-side{width:100%;align-items:flex-start}.shop-tabs{width:100%}.shop-tab{flex:1;padding:10px 8px;font-size:11px}.shop-balance-card{padding:18px}.shop-balance{font-size:30px}.shop-card{padding:18px}.shop-cosmetics-grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}}
+@media(prefers-reduced-motion:reduce){.shop-package,.shop-cosmetic-card,.acoin-topup{transition:none}}

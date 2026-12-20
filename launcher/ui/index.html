@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="cosmetics.css">
   <link rel="stylesheet" href="player-hub.css">
   <link rel="stylesheet" href="collection.css">
+  <link rel="stylesheet" href="shop.css">
 </head>
 <body data-theme="star">
   <aside class="sidebar">
@@ -21,6 +22,7 @@
     <div class="nav-label">ПРОСТРАНСТВО</div>
     <nav aria-label="Главная навигация">
       <button class="nav-item selected" id="homeNav" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg> Библиотека</button>
+      <button class="nav-item" id="shopNav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 11H6L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg> Магазин</button>
       <button class="nav-item" id="settingsNav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg> Настройки</button>
       <button class="nav-item" id="adminNav" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg> Студия сборок</button>
       <button class="nav-item" id="siteButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C8 2 4 3 3 4v15c3-2 6-1 9 1 3-2 6-3 9-1V4c-3-2-6-1-9 1v15"/></svg> Сайт и гайды <small>↗</small></button>
@@ -28,7 +30,10 @@
     <div class="sidebar-bottom">
       <button id="wardrobeButton" class="wardrobe-button">✦ Гардероб <span>Скины и образ →</span></button>
       <div class="account-card"><div class="avatar">◈</div><div><strong id="accountName">Аккаунт Astral</strong><p id="accountStatus">Войдите, чтобы играть</p></div></div>
-      <button id="acoinBadge" class="acoin-badge" title="Обновить баланс Acoin"><span>◈</span> <strong id="acoinBalance">—</strong> Acoin</button>
+      <div class="acoin-row">
+        <button id="acoinBadge" class="acoin-badge" title="Обновить баланс Acoin"><span>◈</span> <strong id="acoinBalance">—</strong> Acoin</button>
+        <button id="acoinTopUp" class="acoin-topup" type="button" title="Пополнить Acoin" aria-label="Пополнить Acoin">+</button>
+      </div>
       <button id="accountButton" class="account-button">Вход / Регистрация <span>↗</span></button>
     </div>
   </aside>
@@ -80,6 +85,11 @@
         <div class="custom-cover-controls"><button id="choosePackCover" type="button" class="secondary">Выбрать своё изображение</button><button id="removePackCover" type="button" class="secondary" disabled>Убрать своё</button></div>
         <p id="customCoverStatus" class="custom-cover-status">PNG, JPG или WebP до 10 МБ. Лучше всего подойдёт горизонтальное изображение.</p>
         <img id="customCoverPreview" class="custom-cover-preview" alt="Предпросмотр своего фона" hidden>
+        <div class="pack-price-settings">
+          <label class="publish-check pack-free-check"><input id="packFree" type="checkbox" checked> Бесплатная сборка</label>
+          <label id="packPriceField" hidden>Цена в Acoin<input id="packPrice" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="Например, 500"></label>
+        </div>
+        <p class="field-help">Платную сборку игрок покупает за Acoin со своего баланса. Стоимость списывается один раз и подтверждается правилами сервера; бесплатная доступна всем.</p>
         <label class="publish-check"><input id="packPublished" type="checkbox" checked> Показывать игрокам</label>
         <p id="analysisResult" class="analysis-result" role="status">Сначала проверь архив — лаунчер рассчитает размер, число модов и контрольную сумму.</p>
         <div class="editor-actions"><button id="deletePack" type="button" class="secondary" hidden>Удалить из каталога</button><button id="analyzePack" type="button" class="secondary">1. Проверить архив</button><button id="publishPack" type="submit" class="primary" disabled>2. Опубликовать</button></div>
@@ -113,6 +123,95 @@
       <article class="setting-panel"><h2>Папка установки</h2><p>В ней хранятся сборка, миры и компоненты запуска. Смена папки не переносит и не удаляет предыдущую установку.</p><div class="folder-row"><code id="folderPath">Загрузка…</code><button id="chooseFolder" class="secondary">Изменить</button></div></article>
       <article class="setting-panel compact"><div><h2>Сборка и обновления</h2><p>Проверка модов и ресурсов, восстановление недостающих файлов. Миры и личные настройки сохраняются. Обновления проверяются и перед запуском.</p></div><div><button id="repairButton" class="secondary">Проверить и обновить</button><button id="uninstallPack" class="secondary">Удалить с компьютера</button></div></article>
       <article class="setting-panel compact"><div><h2>Аккаунт Astral</h2><p>Твой профиль открывает доступ к сборкам. Для входа и проверки доступа нужен интернет.</p></div><button id="settingsAccount" class="secondary">Мой аккаунт ↗</button></article>
+    </section>
+    <section id="shopView" hidden>
+      <div class="shop-heading">
+        <div>
+          <span class="eyebrow">МАГАЗИН ASTRAL</span>
+          <h1>Поддержи Astral<span class="heading-dot">.</span></h1>
+          <p>Пополни баланс Acoin или выбери украшение из коллекции созвездий.</p>
+        </div>
+        <div class="shop-heading-side">
+          <span class="shop-rate" id="shopRate" title="Курс Acoin">1 Acoin = 1 Рубль</span>
+          <div class="shop-tabs" role="tablist" aria-label="Разделы магазина">
+            <button id="shopTabAcoin" class="shop-tab" type="button" role="tab" aria-selected="true" aria-controls="shopAcoinPanel">◈ Донат и Acoin</button>
+            <button id="shopTabCosmetics" class="shop-tab" type="button" role="tab" aria-selected="false" aria-controls="shopCosmeticsPanel">✦ Косметика</button>
+          </div>
+        </div>
+      </div>
+      <div id="shopAcoinPanel" class="shop-panel" role="tabpanel" aria-labelledby="shopTabAcoin">
+        <div class="shop-balance-card">
+          <div class="shop-balance-copy">
+            <span class="shop-kicker">ТЕКУЩИЙ БАЛАНС</span>
+            <div class="shop-balance-line"><output id="shopBalance" class="shop-balance" aria-live="polite">—</output><span class="shop-balance-unit">Acoin</span></div>
+            <p id="shopAccountHint">Войдите в аккаунт Astral, чтобы пополнять Acoin и покупать косметику.</p>
+          </div>
+          <div class="shop-balance-actions">
+            <button id="shopLogin" class="secondary" type="button">Войти в аккаунт</button>
+            <button id="shopBalanceRefresh" class="secondary" type="button">↻ Обновить баланс</button>
+            <button id="shopOpenAccount" class="secondary" type="button" hidden>Личный кабинет ↗</button>
+          </div>
+        </div>
+        <p id="shopWalletStatus" class="shop-link-status" role="status"></p>
+        <div class="shop-columns">
+          <article class="shop-card shop-donate-card">
+            <span class="eyebrow">ПОДДЕРЖКА ПРОЕКТА</span>
+            <h2>Донат на развитие Astral</h2>
+            <p>Добровольная поддержка сервера, сборок и обновлений через официальную страницу CloudTips. Донат не начисляет Acoin автоматически — это отдельная благодарность проекту.</p>
+            <div class="shop-card-actions">
+              <button id="shopDonate" class="primary" type="button">Поддержать на CloudTips <span>↗</span></button>
+              <button id="shopDonateTelegram" class="secondary" type="button">Сообщество в Telegram ↗</button>
+            </div>
+          </article>
+          <article class="shop-card shop-howto">
+            <span class="eyebrow">КАК ПОЛУЧИТЬ ACOIN</span>
+            <h2>Покупка Acoin</h2>
+            <ol class="shop-steps">
+              <li>Выбери пакет Acoin ниже.</li>
+              <li>Скопируй заявку и отправь её администрации в Telegram или Discord.</li>
+              <li>После подтверждения оплаты администратор начислит Acoin на баланс твоего аккаунта.</li>
+            </ol>
+            <div class="shop-card-actions">
+              <button id="shopTelegram" class="secondary" type="button">Telegram ↗</button>
+              <button id="shopDiscord" class="secondary" type="button">Discord ↗</button>
+            </div>
+            <p id="shopLinkStatus" class="shop-link-status" role="status"></p>
+          </article>
+        </div>
+        <div class="shop-packages-heading"><h2>Пакеты Acoin</h2><span>Оплата и начисление — через администрацию Astral</span></div>
+        <div id="shopPackages" class="shop-packages" role="group" aria-label="Пакеты Acoin"></div>
+        <div id="shopOrder" class="shop-order" hidden>
+          <div>
+            <span class="shop-kicker">ЗАЯВКА НА ПОКУПКУ</span>
+            <p id="shopOrderText"></p>
+          </div>
+          <div class="shop-order-actions">
+            <button id="shopCopyOrder" class="primary" type="button">Скопировать заявку</button>
+            <button id="shopOrderLogin" class="secondary" type="button" hidden>Войти в аккаунт</button>
+            <button id="shopOrderTelegram" class="secondary" type="button">Отправить в Telegram ↗</button>
+          </div>
+          <p id="shopOrderStatus" class="shop-link-status" role="status"></p>
+        </div>
+        <p class="shop-disclaimer">Лаунчер не проводит оплату и не изменяет баланс Acoin самостоятельно. Acoin начисляет только администрация Astral после подтверждения оплаты.</p>
+      </div>
+      <div id="shopCosmeticsPanel" class="shop-panel" role="tabpanel" aria-labelledby="shopTabCosmetics" hidden>
+        <div class="shop-balance-card shop-cosmetics-hero">
+          <div class="shop-balance-copy">
+            <span class="shop-kicker">КОЛЛЕКЦИЯ СОЗВЕЗДИЙ</span>
+            <h2>Твой характер. Твой космос.</h2>
+            <p>Плащи, крылья, головные уборы, нимбы и эффекты. Украшения не дают игровых преимуществ, а у каждой категории есть бесплатный предмет.</p>
+          </div>
+          <div class="shop-balance-actions">
+            <button id="shopOpenWardrobe" class="primary" type="button">Открыть гардероб <span>→</span></button>
+          </div>
+        </div>
+        <div class="shop-cosmetics-heading">
+          <p id="shopCosmeticsStatus" role="status">Войдите в аккаунт Astral, чтобы увидеть коллекцию и цены в Acoin.</p>
+          <button id="shopCosmeticsRefresh" class="secondary" type="button">↻ Обновить коллекцию</button>
+        </div>
+        <div id="shopCosmeticsGrid" class="shop-cosmetics-grid"></div>
+        <p class="shop-disclaimer">Покупка и примерка проходят в гардеробе. Оплата украшений списывается с баланса Acoin; пополнить баланс можно во вкладке «Донат и Acoin».</p>
+      </div>
     </section>
     <footer class="launch-panel">
       <div class="launch-top"><div class="status-icon" id="statusIcon">↓</div><div class="status-copy"><strong id="statusTitle">Этот мир ждёт тебя</strong><p id="statusMessage" aria-live="polite">Подготавливаем библиотеку…</p></div><button id="folderButton" class="folder-button" title="Открыть папку сборки" aria-label="Открыть папку сборки"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z"/><path d="M3 9h18"/></svg></button><button id="cancelButton" class="secondary" hidden>Отмена</button><button id="primaryButton" class="primary" disabled><span id="primaryText">Загрузка…</span><span id="primaryIcon" aria-hidden="true">↓</span></button></div>
@@ -149,6 +248,7 @@
   <script src="social.js"></script>
   <script src="player-hub.js"></script><script src="mod-catalog.js"></script>
   <script src="collection.js"></script>
+  <script src="shop.js"></script>
 </body>
 </html>
 

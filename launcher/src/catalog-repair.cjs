@@ -16,7 +16,7 @@ async function safeFile(root, relative) {
 }
 async function repairCatalog(installer,{signal = new AbortController().signal, exclude = new Set()} = {}) {
   const files = await readJSON(path.join(installer.instance,'.catalog-files.json'));
-  if (!Array.isArray(files) || !files.length || files.length > 60000) throw Error('Нет списка файлов установленной сборки. Выберите новую папку установки.');
+  if (!Array.isArray(files) || !files.length || files.length > 60000) throw Error('Нет списка файлов установленной сборки. Нажмите «Установить» — сборка восстановится на месте, миры сохранятся.');
   installer.report('verify','Проверяем моды и ресурсы выбранной сборки…');
   const bad = [];
   for (const file of files) {

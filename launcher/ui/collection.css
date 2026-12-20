@@ -18,12 +18,24 @@ body>main{width:0;min-width:0;height:100vh;padding:0 24px 16px;flex:1}
 .shelf-toolbar button,.pack-picker button{background:var(--surface-soft);color:var(--text);border:1px solid var(--edge);border-radius:10px;padding:8px 12px;min-height:36px;cursor:pointer}
 #packCards{display:flex;flex-direction:row;gap:12px;overflow-x:auto;overflow-y:hidden;max-height:none;padding:3px 3px 10px;scrollbar-width:thin;overscroll-behavior-x:contain;touch-action:pan-x}
 #packCards::before{display:none}
-#packCards .pack-card{flex:0 0 184px;width:184px;min-width:0;max-width:none;margin:0;display:flex;flex-direction:column;text-align:left;padding:0;border:1px solid var(--edge);border-radius:14px;overflow:hidden;background:var(--surface);color:var(--text);transform:none}
+#packCards .pack-card{flex:0 0 184px;width:184px;min-width:0;max-width:none;margin:0;display:flex;flex-direction:column;gap:0;text-align:left;padding:0;border:1px solid var(--edge);border-radius:14px;overflow:hidden;background:var(--surface);color:var(--text);transform:none;position:relative}
 #packCards .pack-card.active{border:2px solid var(--accent);box-shadow:0 0 0 1px var(--accent-soft)}
 #packCards .pack-card-art{width:100%;height:85px;flex:none;margin:0;border-radius:0;background-size:cover;background-position:center}
-#packCards .pack-card>span:last-child{padding:10px 12px;min-width:0;width:100%}
-#packCards .pack-card strong{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 0 5px}
-#packCards .pack-card small{display:block;font-size:10px;color:var(--subtle)}
+#packCards .pack-card-select{display:flex;flex-direction:column;align-items:stretch;width:100%;flex:1;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+#packCards .pack-card-select:disabled{cursor:not-allowed;opacity:.72}
+#packCards .pack-card-select:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#packCards .pack-card-copy{display:block;padding:10px 12px;min-width:0;width:100%}
+#packCards .pack-card strong{display:block;font-size:13px;line-height:1.35;margin:0 0 5px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#packCards .pack-card small{display:block;font-size:10px;color:var(--subtle);line-height:1.45;white-space:normal}
+#packCards .pack-card .pack-card-price{display:block;font-size:10px;font-weight:700;margin-top:6px;color:var(--accent)}
+#packCards .pack-card .pack-card-price.is-owned{color:#69d49b}
+#packCards .pack-card .pack-card-price.is-locked{color:#f0b37e}
+#packCards .pack-card-favorite{position:absolute;top:8px;right:8px;z-index:2;width:30px;height:30px;display:grid;place-items:center;padding:0;border-radius:50%;border:1px solid #ffffff38;background:#0d0b15c4;color:#fff;font-size:15px;line-height:1;cursor:pointer}
+#packCards .pack-card-favorite[aria-pressed=true]{color:#ffd45c;border-color:#ffd45c99;background:#2a1f07d9}
+#packCards .pack-card-buy{margin:0 10px 10px;padding:7px 9px;border-radius:9px;border:1px solid var(--accent);background:var(--accent-soft);color:var(--text);font-size:10px;font-weight:700;line-height:1.25;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#packCards .pack-card-buy:hover:enabled{border-color:var(--accent);filter:brightness(1.12)}
+#packCards .pack-card-buy:disabled,#packCards .pack-card-favorite:disabled{opacity:.55;cursor:not-allowed}
+#packCards .pack-card.active::after{top:8px;left:8px;right:auto}
 #homeView .hero{height:270px;min-height:240px;width:100%}
 .pack-picker{width:min(780px,90vw);max-height:85vh;background:var(--surface);color:var(--text);border:1px solid var(--edge);border-radius:20px;padding:24px}
 .pack-picker::backdrop{background:#080914bb;backdrop-filter:blur(6px)}
@@ -40,6 +52,5 @@ body>.sidebar .acoin-badge span{margin:0}.acoin-badge[aria-busy=true]{opacity:.6
 body>.sidebar .account-card{padding-top:14px;border-top:1px solid var(--edge)}
 body>main>header{justify-content:space-between;gap:16px}.breadcrumb{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .shelf-toolbar button:focus-visible,.pack-picker button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#packCards .pack-card:hover:enabled{border-color:var(--accent);background:var(--surface-soft)}
-#packCards .pack-card:disabled{cursor:not-allowed}
+#packCards .pack-card:hover{border-color:var(--accent);background:var(--surface-soft)}
 @media(max-height:740px){body>.sidebar .sidebar-bottom{gap:9px}body>.sidebar .acoin-badge{min-height:42px;padding:9px}body>.sidebar nav{gap:4px}}
