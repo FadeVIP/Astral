@@ -8,8 +8,8 @@ const only = (v,keys) => !!v && Object.keys(v).every(k => keys.includes(k));
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 function validAppearance(d){return !!d && string(d.name,64,1)&&string(d.description,600)&&['citadel','forest'].includes(d.cover)&&string(d.updatedAt,40)&&(!('showServer'in d)||typeof d.showServer==='boolean')&&(!('coverImage'in d)||(string(d.coverImage,180000)&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(d.coverImage)));}
 function validPack(d){
- const keys=['name','version','description','minecraft','forge','driveFileId','cover','coverImage','showServer','published','serverAddress','sha256','archiveBytes','modCount','archivePrefix','java','forgeInstaller','updatedAt'];
- return only(d,keys)&&validAppearance(d)&&string(d.version,40,1)&&/^1\.[0-9]{1,2}(\.[0-9]{1,2})?$/.test(d.minecraft||'')&&/^[0-9]{1,3}(\.[0-9]{1,4}){2,3}$/.test(d.forge||'')&&/^[A-Za-z0-9_-]{10,150}$/.test(d.driveFileId||'')&&typeof d.published==='boolean'&&string(d.serverAddress,253)&&hash(d.sha256)&&integer(d.archiveBytes,12884901888)&&d.archiveBytes>0&&integer(d.modCount,5000)&&d.modCount>0&&string(d.archivePrefix,200)&&only(d.java,['version','url','sha256','expectedBytes','folder','major'])&&['version','url','sha256','expectedBytes','folder'].every(k=>k in d.java)&&string(d.java.url,599)&&hash(d.java.sha256)&&only(d.forgeInstaller,['url','sha256','expectedBytes'])&&'expectedBytes'in d.forgeInstaller&&string(d.forgeInstaller.url,599)&&hash(d.forgeInstaller.sha256);
+ const keys=['name','version','description','minecraft','forge','driveFileId','cover','coverImage','showServer','published','price','serverAddress','sha256','archiveBytes','modCount','archivePrefix','java','forgeInstaller','updatedAt'];
+ return only(d,keys)&&validAppearance(d)&&string(d.version,40,1)&&/^1\.[0-9]{1,2}(\.[0-9]{1,2})?$/.test(d.minecraft||'')&&/^[0-9]{1,3}(\.[0-9]{1,4}){2,3}$/.test(d.forge||'')&&/^[A-Za-z0-9_-]{10,150}$/.test(d.driveFileId||'')&&typeof d.published==='boolean'&&(d.price===undefined||integer(d.price,1000000))&&string(d.serverAddress,253)&&hash(d.sha256)&&integer(d.archiveBytes,12884901888)&&d.archiveBytes>0&&integer(d.modCount,5000)&&d.modCount>0&&string(d.archivePrefix,200)&&only(d.java,['version','url','sha256','expectedBytes','folder','major'])&&['version','url','sha256','expectedBytes','folder'].every(k=>k in d.java)&&string(d.java.url,599)&&hash(d.java.sha256)&&only(d.forgeInstaller,['url','sha256','expectedBytes'])&&'expectedBytes'in d.forgeInstaller&&string(d.forgeInstaller.url,599)&&hash(d.forgeInstaller.sha256);
 }
 function unpack(doc) {
   function value(v) { if ('mapValue' in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k,x])=>[k,value(x)])); if ('arrayValue' in v) return (v.arrayValue.values || []).map(value); if ('integerValue' in v) return Number(v.integerValue); return Object.values(v)[0]; }
@@ -40,7 +40,7 @@ function canRead(relative, user, docs) {
     if (collection === 'playerPresence') return c.active && (id === c.nickname || friends(docs,c.nickname,id));
   }
   if (parts.length === 4) {
-    if ((collection === 'accountWallets' && sub === 'history') || (collection === 'cosmeticOwners' && sub === 'items') || (collection === 'playerInbox' && sub === 'messages')) return c.admin || (c.active && id === c.uid);
+    if ((collection === 'accountWallets' && sub === 'history') || (collection === 'cosmeticOwners' && sub === 'items') || (collection === 'packOwners' && sub === 'items') || (collection === 'playerInbox' && sub === 'messages')) return c.admin || (c.active && id === c.uid);
     if (collection === 'supportTickets' && sub === 'messages') return c.admin || (c.active && unpack(docs.get('supportTickets/'+id))?.uid === c.uid);
   }
   return false;
@@ -57,6 +57,15 @@ function authorize(user, batch) {
       && get('cosmeticOwners/'+uid+'/items/'+d.purchase)?.item === d.purchase
       && changes.some(x=>x.path === 'accountWallets/'+uid) && changes.some(x=>x.path === 'cosmeticOwners/'+uid+'/items/'+d.purchase);
   }
+  function packPurchase(uid,d) {
+    const packId=d?.packPurchase, pack=typeof packId==='string'&&/^[a-z0-9][a-z0-9-]{2,63}$/.test(packId)?get('launcherPacks/'+packId,before):null;
+    const old=get('accountWallets/'+uid,before);
+    return c.active && uid === c.uid && only(d,['balance','packPurchase']) && integer(d.balance)
+      && pack?.published === true && integer(pack.price,1000000) && pack.price > 0
+      && d.balance === (old?.balance || 0)-pack.price && !before.has('packOwners/'+uid+'/items/'+packId)
+      && get('packOwners/'+uid+'/items/'+packId)?.pack === packId
+      && changes.some(x=>x.path === 'accountWallets/'+uid) && changes.some(x=>x.path === 'packOwners/'+uid+'/items/'+packId);
+  }
   for (const change of changes) {
     const [collection,id,sub,subid] = change.path.split('/'), parts = change.path.split('/').length;
     const d = unpack(change.after), old = unpack(change.before);
@@ -64,7 +73,7 @@ function authorize(user, batch) {
     if (parts === 2 && collection === 'members') ok = c.owner && id === c.uid && !old && only(d,['email','nickname','status','createdAt']) && d.email === user.email && /^[A-Za-z0-9_]{3,16}$/.test(d.nickname || '') && d.status === 'active' && d.createdAt === time && get('nicknames/'+d.nickname.toLowerCase())?.uid === c.uid;
     if (parts === 2 && collection === 'nicknames') ok = c.owner && !old && only(d,['uid']) && d.uid === c.uid && get('members/'+c.uid)?.nickname?.toLowerCase() === id;
     if (parts === 2 && collection === 'accountWallets') {
-      ok = purchase(id,d);
+      ok = purchase(id,d) || packPurchase(id,d);
       if (c.admin && only(d,['balance']) && integer(d.balance)) {
         // Administrative changes must always have an immutable audit entry.
         ok = changes.some(x=>x.path.startsWith('accountWallets/'+id+'/history/') && !x.before && get(x.path)?.before === (old?.balance || 0) && get(x.path)?.after === d.balance && get(x.path)?.admin === c.uid);
@@ -72,6 +81,7 @@ function authorize(user, batch) {
     }
     if (parts === 4 && collection === 'accountWallets' && sub === 'history') ok = c.admin && !old && only(d,['before','after','reason','admin','createdAt']) && integer(d.before) && integer(d.after) && string(d.reason,200,1) && d.admin === c.uid && d.createdAt === time && d.before === (get('accountWallets/'+id,before)?.balance || 0) && d.after === get('accountWallets/'+id)?.balance && changes.some(x=>x.path === 'accountWallets/'+id);
     if (parts === 4 && collection === 'cosmeticOwners' && sub === 'items') ok = !d ? c.admin : !old && only(d,['item']) && d.item === subid && !!get('cosmeticCatalog/'+subid,before) && (c.admin || purchase(id,get('accountWallets/'+id)));
+    if (parts === 4 && collection === 'packOwners' && sub === 'items') ok = !d ? c.admin : !old && only(d,['pack']) && d.pack === subid && !!get('launcherPacks/'+subid,before) && (c.admin || packPurchase(id,get('accountWallets/'+id)));
     if (parts === 2 && collection === 'cosmeticCatalog') ok = c.admin && only(d,['name','kind','price','enabled','design','color','rarity']) && string(d.name,80,1) && kinds.includes(d.kind) && integer(d.price,1000000) && typeof d.enabled === 'boolean' && integer(d.design,3) && /^#[0-9a-fA-F]{6}$/.test(d.color || '') && ['common','rare','epic','legendary'].includes(d.rarity);
     if (parts === 2 && collection === 'accountSkins') ok = c.active && c.nickname === id && only(d,['uid','png','model']) && d.uid === c.uid && ['classic','slim'].includes(d.model) && string(d.png,100000) && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(d.png);
     if (parts === 2 && collection === 'accountCosmetics') ok = c.active && c.nickname === id && only(d,['uid',...kinds]) && d.uid === c.uid && kinds.every(k=>d[k] === undefined || d[k] === '' || (old&&(d[k]||'')===(old[k]||'')) || (get('cosmeticOwners/'+c.uid+'/items/'+d[k],before)?.item === d[k] && get('cosmeticCatalog/'+d[k],before)?.kind === k));

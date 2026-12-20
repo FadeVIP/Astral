@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {PGlite} = require('@electric-sql/pglite');
 const {DocumentStore,ROOT} = require('../store.cjs');
 const {authorize,canRead,unpack} = require('../policy.cjs');
+const {encode}=require('../../../launcher/src/catalog.cjs');
 const stamp='2026-10-24T09:36:44.123456789Z';
 const alice={uid:'u1',email:'alice@example.test',firebase:{sign_in_provider:'password'}};
 function fields(obj) {return Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,typeof v==='boolean'?{booleanValue:v}:typeof v==='number'?{integerValue:String(v)}:{stringValue:v}]));}
@@ -56,3 +57,61 @@ test('registration must reserve nickname in the same transaction',async t=>{
  writes.push({update:{name:ROOT+'nicknames/charlie',fields:fields({uid:'u3'})},currentDocument:{exists:false}});
  await store.commit(writes,b=>authorize(user,b),{requireAuthority:false});assert.equal(unpack(await store.get('members/u3')).nickname,'Charlie');
 });
+function packData(price,extra={}){
+ return {name:'Paid pack',version:'1.0.0',description:'Test pack',minecraft:'1.20.1',forge:'47.4.20',driveFileId:'abcdefghij1234567890',cover:'citadel',published:true,serverAddress:'',sha256:'a'.repeat(64),archiveBytes:1000,modCount:1,archivePrefix:'',java:{version:'21.0.1',url:'https://example.test/java.zip',sha256:'b'.repeat(64),expectedBytes:1000,folder:'java'},forgeInstaller:{url:'https://example.test/forge.jar',sha256:'c'.repeat(64),expectedBytes:1000},updatedAt:stamp,...(price===undefined?{}:{price}),...extra};
+}
+function packRow(id,price,extra={}){return {name:ROOT+'launcherPacks/'+id,fields:encode(packData(price,extra)).mapValue.fields,createTime:stamp,updateTime:stamp};}
+function packBuy(id,balance,extra={}){return [
+ {update:{name:ROOT+'accountWallets/u1',fields:fields({balance,packPurchase:id})},currentDocument:{updateTime:stamp}},
+ {update:{name:ROOT+'packOwners/u1/items/'+id,fields:fields({pack:id})},currentDocument:{exists:false}}
+ ];}
+test('pack purchases atomically debit the server price and grant ownership',async t=>{
+ const rows=[...initial,
+  doc('members/u2',{email:'bob@example.test',nickname:'Bob',status:'active'}),
+  doc('members/u3',{email:'admin@example.test',nickname:'Root',status:'active'}),
+  doc('launcherAdmins/u3',{enabled:true}),
+  packRow('paid-pack',70),packRow('free-pack',0),packRow('legacy-free',undefined),packRow('hidden-pack',30,{published:false}),packRow('expensive-pack',150)];
+ const {db,store}=await setup(t,rows);await db.query(`UPDATE astral_control SET value='"sql"' WHERE key='authority'`);
+ const commit=(user,writes)=>store.commit(writes,b=>authorize(user,b));
+ const badPack={...alice,uid:'u2',email:'bob@example.test'};
+ for(const [id,balance,message] of [
+  ['paid-pack',99,'forged debit'],
+  ['free-pack',100,'free pack'],
+  ['legacy-free',100,'legacy free pack'],
+  ['hidden-pack',70,'hidden pack'],
+  ['expensive-pack',0,'insufficient balance'],
+  ['missing-pack',0,'unknown pack']
+ ]) await assert.rejects(commit(alice,packBuy(id,balance)),e=>e.status===403,message);
+ await assert.rejects(commit(alice,[packBuy('paid-pack',30)[0]]),e=>e.status===403);
+ await assert.rejects(commit(alice,[packBuy('paid-pack',30)[1]]),e=>e.status===403);
+ await assert.rejects(commit(alice,[packBuy('paid-pack',30)[0],{update:{name:ROOT+'packOwners/u1/items/paid-pack',fields:fields({pack:'other-pack'})},currentDocument:{exists:false}}]),e=>e.status===403);
+ assert.equal(unpack(await store.get('accountWallets/u1')).balance,100);assert.equal(await store.get('packOwners/u1/items/paid-pack'),null);
+ await commit(alice,packBuy('paid-pack',30));
+ assert.equal(unpack(await store.get('accountWallets/u1')).balance,30);
+ assert.equal(unpack(await store.get('packOwners/u1/items/paid-pack')).pack,'paid-pack');
+ await assert.rejects(commit(alice,packBuy('paid-pack',30)),e=>e.status===409);
+ const docs=new Map((await store.all()).map(d=>[d.name.slice(ROOT.length),d]));
+ assert.equal(canRead('packOwners/u1/items/paid-pack',alice,docs),true);
+ assert.equal(canRead('packOwners/u1/items/missing-pack',alice,docs),true);
+ assert.equal(canRead('packOwners/u1/items/paid-pack',badPack,docs),false);
+ assert.equal(canRead('packOwners/u1/items/paid-pack',{uid:'u3',email:'admin@example.test',firebase:{sign_in_provider:'password'}},docs),true);
+ assert.equal(canRead('packOwners/u1/items/paid-pack',null,docs),false);
+ await assert.rejects(commit(alice,[{delete:ROOT+'packOwners/u1/items/paid-pack'}]),e=>e.status===403);
+ const admin={uid:'u3',email:'admin@example.test',firebase:{sign_in_provider:'password'}};
+ await commit(admin,[{update:{name:ROOT+'packOwners/u2/items/paid-pack',fields:fields({pack:'paid-pack'})},currentDocument:{exists:false}}]);
+ assert.equal(unpack(await store.get('packOwners/u2/items/paid-pack')).pack,'paid-pack');
+ assert.equal(unpack(await store.get('accountWallets/u2')).balance,999);
+ await commit(admin,[{delete:ROOT+'packOwners/u2/items/paid-pack'}]);
+ assert.equal(await store.get('packOwners/u2/items/paid-pack'),null);
+});
+test('pack price is validated for admin catalog writes',async t=>{
+ const rows=[...initial,doc('launcherAdmins/u1',{enabled:true})];
+ const {store}=await setup(t,rows);const commit=w=>store.commit([w],b=>authorize(alice,b),{requireAuthority:false});
+ const write=(id,data)=>commit({update:{name:ROOT+'launcherPacks/'+id,fields:encode(data).mapValue.fields}});
+ await write('new-paid',packData(500));assert.equal(unpack(await store.get('launcherPacks/new-paid')).price,500);
+ await write('legacy',packData(undefined));assert.equal(unpack(await store.get('launcherPacks/legacy')).price,undefined);
+ for(const price of [-1,1000001,'500']) await assert.rejects(write('bad-pack',packData(price)),e=>e.status===403);
+ await assert.rejects(commit({update:{name:ROOT+'launcherPacks/bad-float',fields:{...encode(packData(undefined)).mapValue.fields,price:{doubleValue:1.5}}}}),e=>e.status===403);
+ assert.equal(await store.get('launcherPacks/bad-pack'),null);assert.equal(await store.get('launcherPacks/bad-float'),null);
+});
+

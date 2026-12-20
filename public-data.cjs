@@ -1,6 +1,6 @@
 'use strict';
 const fields={
- packs:['name','version','description','minecraft','forge','driveFileId','cover','coverImage','published','serverAddress','showServer','archiveBytes','modCount','sha256','archivePrefix','java','forgeInstaller','updatedAt'],
+ packs:['name','version','description','minecraft','forge','driveFileId','cover','coverImage','published','price','serverAddress','showServer','archiveBytes','modCount','sha256','archivePrefix','java','forgeInstaller','updatedAt'],
  appearance:['name','description','cover','coverImage','showServer','updatedAt'],
  cosmetics:['name','kind','design','color','price','enabled','rarity']
 };
