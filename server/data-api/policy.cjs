@@ -6,10 +6,13 @@ const string = (v,max,min=0) => typeof v === 'string' && v.length >= min && v.le
 const integer = (v,max=1000000000) => Number.isSafeInteger(v) && v >= 0 && v <= max;
 const only = (v,keys) => !!v && Object.keys(v).every(k => keys.includes(k));
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+const MODES = ['survival','hardcore','rpg','industrial','magic','techmagic','horror','skyblock','adventure','quests','anarchy','pvp','vanilla_plus','sandbox','roleplay','apocalypse'];
+const ACCESS = ['public','testers','soon'];
+const discountPrice = (price, isFadeStudio) => isFadeStudio ? Math.floor(price * 90 / 100) : price;
 function validAppearance(d){return !!d && string(d.name,64,1)&&string(d.description,600)&&['citadel','forest'].includes(d.cover)&&string(d.updatedAt,40)&&(!('showServer'in d)||typeof d.showServer==='boolean')&&(!('coverImage'in d)||(string(d.coverImage,180000)&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(d.coverImage)));}
 function validPack(d){
- const keys=['name','version','description','minecraft','forge','driveFileId','cover','coverImage','showServer','published','price','serverAddress','sha256','archiveBytes','modCount','archivePrefix','java','forgeInstaller','updatedAt'];
- return only(d,keys)&&validAppearance(d)&&string(d.version,40,1)&&/^1\.[0-9]{1,2}(\.[0-9]{1,2})?$/.test(d.minecraft||'')&&/^[0-9]{1,3}(\.[0-9]{1,4}){2,3}$/.test(d.forge||'')&&/^[A-Za-z0-9_-]{10,150}$/.test(d.driveFileId||'')&&typeof d.published==='boolean'&&(d.price===undefined||integer(d.price,1000000))&&string(d.serverAddress,253)&&hash(d.sha256)&&integer(d.archiveBytes,12884901888)&&d.archiveBytes>0&&integer(d.modCount,5000)&&d.modCount>0&&string(d.archivePrefix,200)&&only(d.java,['version','url','sha256','expectedBytes','folder','major'])&&['version','url','sha256','expectedBytes','folder'].every(k=>k in d.java)&&string(d.java.url,599)&&hash(d.java.sha256)&&only(d.forgeInstaller,['url','sha256','expectedBytes'])&&'expectedBytes'in d.forgeInstaller&&string(d.forgeInstaller.url,599)&&hash(d.forgeInstaller.sha256);
+ const keys=['name','version','description','minecraft','forge','driveFileId','cover','coverImage','showServer','published','price','serverAddress','sha256','archiveBytes','modCount','archivePrefix','java','forgeInstaller','updatedAt','mode','genres','access','releaseNote'];
+ return only(d,keys)&&validAppearance(d)&&string(d.version,40,1)&&/^1\.[0-9]{1,2}(\.[0-9]{1,2})?$/.test(d.minecraft||'')&&/^[0-9]{1,3}(\.[0-9]{1,4}){2,3}$/.test(d.forge||'')&&/^[A-Za-z0-9_-]{10,150}$/.test(d.driveFileId||'')&&typeof d.published==='boolean'&&(d.price===undefined||integer(d.price,1000000))&&string(d.serverAddress,253)&&hash(d.sha256)&&integer(d.archiveBytes,12884901888)&&d.archiveBytes>0&&integer(d.modCount,5000)&&d.modCount>0&&string(d.archivePrefix,200)&&only(d.java,['version','url','sha256','expectedBytes','folder','major'])&&['version','url','sha256','expectedBytes','folder'].every(k=>k in d.java)&&string(d.java.url,599)&&hash(d.java.sha256)&&only(d.forgeInstaller,['url','sha256','expectedBytes'])&&'expectedBytes'in d.forgeInstaller&&string(d.forgeInstaller.url,599)&&hash(d.forgeInstaller.sha256)&&(!('mode' in d)||MODES.includes(d.mode))&&(!('genres' in d)||(Array.isArray(d.genres)&&d.genres.length<=8&&d.genres.every(g=>string(g,32,1))))&&(!('access' in d)||ACCESS.includes(d.access))&&(!('releaseNote' in d)||string(d.releaseNote,48));
 }
 function unpack(doc) {
   function value(v) { if ('mapValue' in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k,x])=>[k,value(x)])); if ('arrayValue' in v) return (v.arrayValue.values || []).map(value); if ('integerValue' in v) return Number(v.integerValue); return Object.values(v)[0]; }
@@ -20,13 +23,18 @@ function context(user, docs) {
   const uid = user?.uid, member = unpack(docs.get('members/'+uid));
   const owner = !!uid && typeof user.email === 'string' && user.firebase?.sign_in_provider !== 'anonymous';
   const active = owner && member?.status === 'active';
-  return {uid,member,owner,active,nickname:member?.nickname?.toLowerCase(),admin:active && unpack(docs.get('launcherAdmins/'+uid))?.enabled === true};
+  const nickname = member?.nickname?.toLowerCase();
+  const roleDoc = active && nickname ? unpack(docs.get('launcherTesters/'+nickname)) : null;
+  const tester = roleDoc?.enabled === true && roleDoc?.role !== 'fade_studio';
+  const fadeStudio = roleDoc?.enabled === true && roleDoc?.role === 'fade_studio';
+  return {uid,member,owner,active,nickname,tester,fadeStudio,admin:active && unpack(docs.get('launcherAdmins/'+uid))?.enabled === true};
 }
 function canRead(relative, user, docs) {
   const c = context(user,docs), parts = relative.split('/'), [collection,id,sub] = parts, d = unpack(docs.get(relative));
   if (parts.length === 2) {
     if (['cosmeticCatalog','launcherAppearance','launcherThemes','accountSkins','accountCosmetics','minepassConfig'].includes(collection)) return true;
     if (collection === 'launcherPacks') return true;
+    if (collection === 'launcherTesters') return c.admin || (c.active && id === c.nickname);
     if (['members','launcherAdmins'].includes(collection)) return c.owner && id === c.uid;
     if (collection === 'nicknames') return c.admin || (c.owner && d?.uid === c.uid);
     if (collection === 'accountWallets') return c.admin || (c.active && id === c.uid);
@@ -42,6 +50,7 @@ function canRead(relative, user, docs) {
   if (parts.length === 4) {
     if ((collection === 'accountWallets' && sub === 'history') || (collection === 'cosmeticOwners' && sub === 'items') || (collection === 'packOwners' && sub === 'items') || (collection === 'playerInbox' && sub === 'messages')) return c.admin || (c.active && id === c.uid);
     if (collection === 'supportTickets' && sub === 'messages') return c.admin || (c.active && unpack(docs.get('supportTickets/'+id))?.uid === c.uid);
+    if (collection === 'friendChats' && sub === 'messages') { const [a,b] = id.split('~'); return c.active && !!a && !!b && [a,b].sort().join('~') === id && (c.nickname === a || c.nickname === b) && friends(docs,a,b); }
   }
   return false;
 }
@@ -53,7 +62,7 @@ function authorize(user, batch) {
   function purchase(uid,d) {
     const item = get('cosmeticCatalog/'+d?.purchase,before), old = get('accountWallets/'+uid,before);
     return c.active && uid === c.uid && only(d,['balance','purchase']) && integer(d.balance) && item?.enabled === true && integer(item.price,1000000)
-      && d.balance === (old?.balance || 0)-item.price && !before.has('cosmeticOwners/'+uid+'/items/'+d.purchase)
+      && d.balance === (old?.balance || 0)-discountPrice(item.price, c.fadeStudio) && !before.has('cosmeticOwners/'+uid+'/items/'+d.purchase)
       && get('cosmeticOwners/'+uid+'/items/'+d.purchase)?.item === d.purchase
       && changes.some(x=>x.path === 'accountWallets/'+uid) && changes.some(x=>x.path === 'cosmeticOwners/'+uid+'/items/'+d.purchase);
   }
@@ -62,7 +71,7 @@ function authorize(user, batch) {
     const old=get('accountWallets/'+uid,before);
     return c.active && uid === c.uid && only(d,['balance','packPurchase']) && integer(d.balance)
       && pack?.published === true && integer(pack.price,1000000) && pack.price > 0
-      && d.balance === (old?.balance || 0)-pack.price && !before.has('packOwners/'+uid+'/items/'+packId)
+      && d.balance === (old?.balance || 0)-discountPrice(pack.price, c.fadeStudio) && !before.has('packOwners/'+uid+'/items/'+packId)
       && get('packOwners/'+uid+'/items/'+packId)?.pack === packId
       && changes.some(x=>x.path === 'accountWallets/'+uid) && changes.some(x=>x.path === 'packOwners/'+uid+'/items/'+packId);
   }
@@ -105,6 +114,8 @@ function authorize(user, batch) {
     if(parts===2&&collection==='launcherContent')ok=c.admin&&/^[a-z0-9][a-z0-9-]{2,63}-[a-f0-9]{16}$/.test(id)&&only(d,['manifest','revision','updatedAt'])&&string(d.manifest,650000)&&Number.isSafeInteger(d.revision)&&d.revision===(old?.revision||0)+1&&string(d.updatedAt,40);
     if(parts===2&&collection==='launcherAppearance')ok=c.admin&&id==='astral'&&only(d,['name','description','cover','coverImage','showServer','updatedAt'])&&validAppearance(d);
     if(parts===2&&collection==='launcherPacks')ok=c.admin&&(!d?id!=='astral':/^[a-z0-9][a-z0-9-]{2,63}$/.test(id)&&validPack(d));
+    if (parts === 2 && collection === 'launcherTesters') ok = c.admin && (!d || (nick(id) && only(d,['nickname','role','enabled','note','addedAt']) && typeof d.nickname === 'string' && d.nickname.toLowerCase() === id && (!('role' in d) || ['tester','fade_studio'].includes(d.role)) && typeof d.enabled === 'boolean' && string(d.note,64) && string(d.addedAt,40)));
+    if (parts === 4 && collection === 'friendChats' && sub === 'messages') { const [a,b] = id.split('~'); ok = c.active && !old && !!a && !!b && only(d,['from','to','text','createdAt']) && d.from === c.nickname && nick(d.to) && [a,b].sort().join('~') === id && d.to === (c.nickname === a ? b : a) && friends(before,a,b) && string(d.text,500,1) && string(d.createdAt,40); }
     if (!ok) denied();
   }
 }
